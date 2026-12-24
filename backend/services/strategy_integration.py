@@ -267,7 +267,7 @@ class StrategyIntegration:
         risk_validation,
         signal_score,
     ):
-                """
+        """
         Persist alerts only when strategy eligibility,
         signal scoring and risk approval are all confirmed.
         """
@@ -544,7 +544,8 @@ class StrategyIntegration:
             bearish_reversal_confirmed
             or bullish_reversal_confirmed
         )
-                # 7. Large-order evidence. Directional alignment is checked
+
+        # 7. Large-order evidence. Directional alignment is checked
         # after the setup direction has been determined below.
         large_order_raw = (
             big_order.get("is_large_order") is True
