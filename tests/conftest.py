@@ -256,6 +256,16 @@ def no_api_key_from_environment(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def empty_cfd_spec_registry():
+    """No broker CFD spec is known unless a test sets one."""
+    from services.instruments import cfd_spec_registry
+
+    cfd_spec_registry.clear()
+    yield
+    cfd_spec_registry.clear()
+
+
+@pytest.fixture(autouse=True)
 def isolated_database(tmp_path, monkeypatch):
     """
     Point the application at a fresh temporary SQLite database.

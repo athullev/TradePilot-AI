@@ -279,7 +279,11 @@ def test_cfd_summary_reports_order_flow_unavailable():
 
     assert data["order_flow_available"] is False
     assert "quotes" in data["order_flow_note"]
-    assert data["summary"]["cvd"]["cumulative_delta"] == 0
+    # Phase 3: no analyzer (and so no zero-filled CVD) exists for CFDs.
+    assert data["summary"] is None
+
+    from services.order_flow_manager import order_flow_manager
+    assert ("NASDAQ_CFD", "cfd") not in order_flow_manager.analyzers
 
 
 def test_futures_summary_reports_availability_after_trades():

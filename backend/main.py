@@ -2,7 +2,8 @@
 import logging
 import sqlite3
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from typing import Optional
 from uuid import uuid4
 
 from math import isfinite
@@ -39,6 +40,29 @@ from services.strategy_signal_scorer import strategy_signal_scorer
 from services.mt5_poller import mt5_market_data_poller
 from services.mt5_adapter import MT5MarketDataAdapter
 from services.health import build_health_report
+from services.instruments import (
+    CFD_ANALYSIS_PARAMETERS,
+    canonical_cfd_symbol,
+    cfd_spec_registry,
+)
+from services.market_data_store import get_broker_quotes
+from services.session_calendar import (
+    BROKER_TRADING_HOURS_NOTE,
+    HOLIDAY_NOTE,
+    SEGMENT_ANALYTICAL_DAY,
+    SEGMENT_LABELS,
+    SEGMENT_RTH,
+    SEGMENTS,
+    analytical_session_date,
+    segment_window,
+    to_new_york,
+)
+from services.tpo_profile import (
+    PROFILE_LABEL,
+    PROFILE_NOTES,
+    PROFILE_TYPE,
+    build_tpo_profile,
+)
 from services.order_flow_processing import (
     TradeEventError,
     process_trade_events,
@@ -215,6 +239,9 @@ def get_mt5_status():
             "last_connection_attempt"
         ],
         "symbols": status["symbols"],
+        # Broker CFD specifications read from MT5 symbol_info();
+        # "unknown" until read and validated.
+        "symbol_specs": cfd_spec_registry.snapshot(),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -394,6 +421,124 @@ def analyze_order_flow_batch(events: list[MarketEvent]):
 
 
 # --------------------------------------------------
+# QUOTE-DERIVED TIME-AT-PRICE PROFILE (read-only)
+# --------------------------------------------------
+
+@app.get("/market-profile/tpo/{broker_symbol}")
+def get_quote_time_at_price_profile(
+    broker_symbol: str,
+    session_date: Optional[date] = Query(default=None),
+    segment: str = Query(default=SEGMENT_RTH),
+):
+    """
+    Quote-derived Time-at-Price Profile for one MT5 broker symbol.
+
+    Read-only. Built only from stored genuine MT5 bid/ask quotes. It is
+    not a volume profile and contains no volume, CVD or aggressor data.
+    The session is an analytical convention, not broker trading hours.
+    """
+
+    try:
+        symbol = broker_symbol.strip().upper()
+        canonical_symbol = canonical_cfd_symbol(symbol)
+
+        if segment not in SEGMENTS:
+            raise ValueError(
+                f"Unknown segment: {segment}. "
+                f"Supported segments: {', '.join(SEGMENTS)}."
+            )
+
+        if session_date is None:
+            now = datetime.now(timezone.utc)
+            session_date = (
+                analytical_session_date(now)
+                if segment == SEGMENT_ANALYTICAL_DAY
+                else to_new_york(now).date()
+            )
+
+        session_start, session_end = segment_window(segment, session_date)
+
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+
+    spec = cfd_spec_registry.get(symbol)
+
+    response = {
+        "label": PROFILE_LABEL,
+        "profile_type": PROFILE_TYPE,
+        "broker_symbol": symbol,
+        "canonical_symbol": canonical_symbol,
+        "analytical_session": {
+            "segment": segment,
+            "label": SEGMENT_LABELS[segment],
+            "session_date": session_date.isoformat(),
+            "start": session_start.isoformat(),
+            "end": session_end.isoformat(),
+            "timezone": "America/New_York",
+            "note": HOLIDAY_NOTE,
+        },
+        "broker_trading_availability": {
+            "trading_hours": "unknown",
+            "note": BROKER_TRADING_HOURS_NOTE,
+            "trade_mode": spec.trade_mode_name,
+        },
+        "instrument_spec": spec.to_dict(),
+        "notes": list(PROFILE_NOTES),
+    }
+
+    if not spec.is_known:
+        return {
+            **response,
+            "status": "unavailable",
+            "reason": (
+                "The broker tick size is unknown, so the profile cannot be "
+                f"calculated. {spec.reason}"
+            ),
+            "profile": None,
+        }
+
+    parameters = CFD_ANALYSIS_PARAMETERS[symbol]
+
+    try:
+        quotes = get_broker_quotes(
+            symbol,
+            canonical_symbol,
+            session_start,
+            session_end,
+        )
+    except sqlite3.Error:
+        logger.exception("Could not read broker quotes.")
+        raise HTTPException(
+            status_code=503,
+            detail=STORAGE_UNAVAILABLE_DETAIL,
+        )
+
+    try:
+        profile = build_tpo_profile(
+            quotes,
+            tick_size=spec.tick_size,
+            row_size=parameters.tpo_row_size_points,
+            session_start=session_start,
+            session_end=session_end,
+            initial_balance_periods=2 if segment == SEGMENT_RTH else 0,
+            location_buffer=parameters.regime_buffer_points,
+        )
+    except ValueError as error:
+        return {
+            **response,
+            "status": "unavailable",
+            "reason": str(error),
+            "profile": None,
+        }
+
+    return {
+        **response,
+        "status": profile["status"],
+        "profile": profile,
+    }
+
+
+# --------------------------------------------------
 # ORDER FLOW SUMMARY
 # --------------------------------------------------
 
@@ -411,6 +556,17 @@ def get_order_flow_summary(
     try:
         # Rejects unsupported instruments before any analyzer is created.
         symbol, market_type = validate_instrument(symbol, market_type)
+
+        if market_type == MarketType.CFD.value:
+            # No analyzer exists for CFDs: there is no genuine trade data.
+            return {
+                "status": "success",
+                "symbol": symbol,
+                "market_type": market_type,
+                "order_flow_available": False,
+                "order_flow_note": CFD_ORDER_FLOW_NOTE,
+                "summary": None,
+            }
 
         with order_flow_manager.lock:
             summary = order_flow_manager.get_summary(
@@ -454,6 +610,16 @@ def reset_order_flow(
 ):
     try:
         symbol, market_type = validate_instrument(symbol, market_type)
+
+        if market_type == MarketType.CFD.value:
+            return {
+                "status": "success",
+                "message": (
+                    "Nothing to reset: order flow is unavailable for CFDs."
+                ),
+                "symbol": symbol,
+                "market_type": market_type,
+            }
 
         with order_flow_manager.lock:
             order_flow_manager.reset(

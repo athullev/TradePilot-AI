@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 
 from services.strategy_engine import StrategyEngine
+from services.value_area import value_area_proximity
 from services.risk_manager import RiskManager
 from services.strategy_signal_scorer import StrategySignalScorer
 from services.market_data_store import save_strategy_alert
@@ -250,15 +251,62 @@ class StrategyIntegration:
                 if text_value:
                     return f"{key}:{text_value}"
 
-        trade_count = analysis.get("processed_trade_count")
-        if (
-            isinstance(trade_count, int)
-            and not isinstance(trade_count, bool)
-            and trade_count >= 0
-        ):
-            return f"processed_trade_count:{trade_count}"
-
+        # processed_trade_count is deliberately NOT used: it restarts
+        # after an analyzer reset or backend restart, so it would collide
+        # with earlier alerts and silently suppress new ones.
         return None
+
+    @staticmethod
+    def _bar_episode(analysis):
+        """
+        Return the setup episode for bar-based deduplication: the start
+        of the analysis's current market bar plus its session date, or
+        None when the analysis has no bar.
+        """
+        market_bar = analysis.get("market_bar")
+
+        if not isinstance(market_bar, dict):
+            return None
+
+        bar = market_bar.get("current_bar")
+
+        if not isinstance(bar, dict):
+            return None
+
+        bar_start = bar.get("timestamp")
+
+        if hasattr(bar_start, "isoformat"):
+            bar_start = bar_start.isoformat()
+
+        if not isinstance(bar_start, str) or not bar_start.strip():
+            return None
+
+        session = analysis.get("session_reference")
+        session_date = (
+            session.get("current_session_date")
+            if isinstance(session, dict)
+            else None
+        )
+
+        return f"session:{session_date}|bar:{bar_start.strip()}"
+
+    def _alert_identity(self, analysis):
+        """
+        One alert per symbol, market type, strategy, direction and setup
+        episode. The episode is the current 1-minute bar (with its session
+        date) when available, otherwise the stable source event identity.
+        """
+        episode = self._bar_episode(analysis)
+
+        if episode is not None:
+            return "bar", episode
+
+        event_identity = self._stable_event_identity(analysis)
+
+        if event_identity is not None:
+            return "event", event_identity
+
+        return None, None
 
     def _create_eligible_alerts(
         self,
@@ -324,7 +372,7 @@ class StrategyIntegration:
         # Never use price as an event identifier: distinct events can
         # occur at the same price. Skip persistence when no stable identity
         # is available rather than risking permanent false deduplication.
-        event_identity = self._stable_event_identity(analysis)
+        identity_basis, event_identity = self._alert_identity(analysis)
 
         if event_identity is None:
             return [{
@@ -376,6 +424,11 @@ class StrategyIntegration:
                 "signal_score": signal_score,
                 "risk_validation": risk_validation,
                 "confirmations": signal_score.get("confirmations", {}),
+                "alert_identity": {
+                    "basis": identity_basis,
+                    "episode": event_identity,
+                    "source_event_id": analysis.get("source_event_id"),
+                },
             }
 
             # Ensure the payload can be stored as JSON.
@@ -547,11 +600,9 @@ class StrategyIntegration:
         )
 
         # 5. Mean-reversion proximity
-        value_area_width = vah - val
-        tolerance = value_area_width * 0.10
-
-        near_vah = abs(current_price - vah) <= tolerance
-        near_val = abs(current_price - val) <= tolerance
+        proximity = value_area_proximity(current_price, vah, val)
+        near_vah = proximity.near_vah
+        near_val = proximity.near_val
 
         # 6. Direction-specific mean-reversion confirmation
         bearish_reversal_confirmed = (

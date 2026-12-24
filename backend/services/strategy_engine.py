@@ -1,4 +1,9 @@
 
+from services.value_area import (
+    DEFAULT_VALUE_AREA_TOLERANCE,
+    value_area_proximity,
+)
+
 from math import isfinite
 from typing import Optional
 
@@ -27,7 +32,7 @@ class StrategyEngine:
 
     def __init__(
         self,
-        value_area_tolerance: float = 0.10,
+        value_area_tolerance: float = DEFAULT_VALUE_AREA_TOLERANCE,
         minimum_tape_speed: float = 2.0
     ):
         if value_area_tolerance < 0:
@@ -116,18 +121,14 @@ class StrategyEngine:
                 "insufficient_data"
             )
 
-        value_area_width = vah - val
-        tolerance = value_area_width * self.value_area_tolerance
-
-        near_vah = (
-            current_price >= vah - tolerance
-            and current_price <= vah
+        proximity = value_area_proximity(
+            current_price,
+            vah,
+            val,
+            self.value_area_tolerance
         )
-
-        near_val = (
-            current_price <= val + tolerance
-            and current_price >= val
-        )
+        near_vah = proximity.near_vah
+        near_val = proximity.near_val
 
         if not near_vah and not near_val:
             return self._result(

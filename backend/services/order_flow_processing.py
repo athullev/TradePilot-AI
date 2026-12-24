@@ -19,7 +19,10 @@ import copy
 
 from schemas.market_data import MarketEvent
 from services.market_data_pipeline import market_data_pipeline
-from services.order_flow_manager import order_flow_manager
+from services.order_flow_manager import (
+    CFD_ORDER_FLOW_UNAVAILABLE,
+    order_flow_manager,
+)
 from services.strategy_integration import strategy_integration
 
 
@@ -56,6 +59,10 @@ def _prepare(events: list[MarketEvent]) -> list[dict]:
             raise TradeEventError(
                 index, "Market event was not accepted by the pipeline."
             )
+
+        # Validated instrument; CFDs have no genuine trade data.
+        if _value(event.market_type) != "futures":
+            raise TradeEventError(index, CFD_ORDER_FLOW_UNAVAILABLE)
 
         qualities.append(prepared["quality"])
 
@@ -109,15 +116,22 @@ def process_trade_events(events: list[MarketEvent]) -> list[dict]:
             order_flow_manager.restore(snapshot)
             raise
 
-        # 4. Strategy evaluation on each event's own analysis
-        return [
-            {
+        # 4. Strategy evaluation on each event's own analysis. The stored
+        # event id (SQLite AUTOINCREMENT, never reused) gives every alert
+        # a stable source identity that survives resets and restarts.
+        results = []
+
+        for market_data, analysis in zip(market_data_results, analyses):
+            evaluation_input = dict(analysis)
+            evaluation_input["source_event_id"] = market_data.get("event_id")
+
+            results.append({
                 "status": "success",
                 "market_data": market_data,
                 "analysis": analysis,
                 "strategy_evaluation": strategy_integration.evaluate(
-                    analysis
+                    evaluation_input
                 ),
-            }
-            for market_data, analysis in zip(market_data_results, analyses)
-        ]
+            })
+
+        return results

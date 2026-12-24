@@ -5,6 +5,11 @@ from datetime import datetime, timezone
 import MetaTrader5 as mt5
 
 from schemas.market_data import MarketEvent
+from services.instruments import (
+    CFD_BROKER_SYMBOLS,
+    CfdSpec,
+    validate_cfd_symbol_info,
+)
 from services.market_data_pipeline import market_data_pipeline
 
 
@@ -20,15 +25,12 @@ class MT5MarketDataAdapter:
 
     Only read-only MT5 functions are used (initialize, shutdown,
     terminal_info, symbol_info, symbol_select, symbol_info_tick).
+    symbol_select only adds a symbol to the terminal's Market Watch.
     This adapter never places, modifies or checks orders.
     """
 
-    SYMBOL_MAPPING = {
-        "USTEC": "NASDAQ_CFD",
-        "USTECH100M": "NASDAQ_CFD",
-        "US30": "US30_CFD",
-        "US30M": "US30_CFD",
-    }
+    # Broker symbol -> canonical CFD symbol (single source of truth).
+    SYMBOL_MAPPING = dict(CFD_BROKER_SYMBOLS)
 
     MAX_TICK_AGE_SECONDS = 60
 
@@ -112,6 +114,22 @@ class MT5MarketDataAdapter:
             logger.warning("MT5 terminal is not connected to the broker.")
 
         return self.broker_connected
+
+    def read_symbol_spec(self, symbol: str) -> CfdSpec:
+        """
+        Read and validate the broker's specification for a CFD symbol
+        (tick size, point, digits, trade mode) with read-only
+        symbol_info(). Invalid or missing values give status "unknown".
+        """
+        if not self.connected:
+            raise ConnectionError("MT5 is not connected.")
+
+        symbol = symbol.upper()
+
+        if symbol not in self.SYMBOL_MAPPING:
+            raise ValueError("Unsupported MT5 symbol.")
+
+        return validate_cfd_symbol_info(symbol, mt5.symbol_info(symbol))
 
     def _convert_broker_timestamp_to_utc(self, time_msc: int):
         """

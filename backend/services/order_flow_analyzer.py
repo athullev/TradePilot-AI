@@ -25,7 +25,8 @@ class OrderFlowAnalyzer:
         Used for existing market regime and analytics calculations.
 
     Session Value Area:
-        Maintains UTC daily profiles and freezes completed session
+        Maintains daily profiles (UTC days, or the CME trading day for
+        futures analyzers created by OrderFlowManager) and freezes completed session
         VAH/VAL for the next session's breakout evaluation.
 
     Completed bars:
@@ -43,7 +44,8 @@ class OrderFlowAnalyzer:
         divergence_right_bars: int = 3,
         divergence_minimum_swing_difference: float = 0.0,
         timeframe_seconds: int = 60,
-        breakout_required_closes: int = 2
+        breakout_required_closes: int = 2,
+        session_rule: str = "utc"
     ):
         self.volume_profile = VolumeProfile(
             tick_size=tick_size,
@@ -52,7 +54,8 @@ class OrderFlowAnalyzer:
 
         self.session_value_area_manager = SessionValueAreaManager(
             tick_size=tick_size,
-            value_area_percentage=value_area_percentage
+            value_area_percentage=value_area_percentage,
+            session_rule=session_rule
         )
 
         self.cvd_engine = CVDEngine()

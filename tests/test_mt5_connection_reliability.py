@@ -178,6 +178,10 @@ class FakeAdapter:
     def get_tick(self, symbol):
         return self.tick
 
+    def read_symbol_spec(self, symbol):
+        from services.instruments import unknown_cfd_spec
+        return unknown_cfd_spec(symbol, "not provided by fake adapter")
+
     def process_tick(self, symbol, tick):
         self.event_id += 1
         return {"status": "success", "event_id": self.event_id}

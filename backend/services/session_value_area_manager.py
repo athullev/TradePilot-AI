@@ -2,23 +2,38 @@
 from datetime import datetime, timezone
 from math import isfinite
 
+from services.session_calendar import (
+    SESSION_RULES,
+    session_date_for_rule,
+    session_rule_timezone_label,
+)
 from services.volume_profile import VolumeProfile
 
 
 class SessionValueAreaManager:
     """
-    Maintains UTC daily Volume Profiles and freezes the most
-    recently completed session's VAH and VAL.
+    Maintains daily Volume Profiles and freezes the most recently
+    completed session's VAH and VAL.
+
+    The session date of each trade comes from the session rule:
+    "utc" (UTC calendar day, the original behaviour) or
+    "cme_equity_index" (CME trading day rolling at 18:00 New York,
+    used for NQ/YM futures; DST handled by zoneinfo).
 
     The previous observed trading session becomes the reference
-    session when a trade arrives in a newer UTC calendar day.
+    session when a trade arrives in a newer session date.
     """
 
     def __init__(
         self,
         tick_size: float = 1.0,
-        value_area_percentage: float = 70.0
+        value_area_percentage: float = 70.0,
+        session_rule: str = "utc"
     ):
+        if session_rule not in SESSION_RULES:
+            raise ValueError(f"Unknown session rule: {session_rule}.")
+
+        self.session_rule = session_rule
         self.tick_size = tick_size
         self.value_area_percentage = value_area_percentage
 
@@ -61,6 +76,9 @@ class SessionValueAreaManager:
 
         return timestamp.astimezone(timezone.utc)
 
+    def _session_date(self, timestamp):
+        return session_date_for_rule(self.session_rule, timestamp)
+
     def validate_trade(
         self,
         timestamp: datetime,
@@ -81,7 +99,7 @@ class SessionValueAreaManager:
 
         if (
             self.current_session_date is not None
-            and timestamp.date() < self.current_session_date
+            and self._session_date(timestamp) < self.current_session_date
         ):
             raise ValueError("Out-of-order session trade received.")
 
@@ -91,14 +109,14 @@ class SessionValueAreaManager:
         price: float,
         volume: float
     ) -> dict:
-        """Add a trade to the appropriate UTC session profile."""
+        """Add a trade to the appropriate session profile."""
 
         timestamp = self._normalize_timestamp(timestamp)
 
         self._validate_number(price, "Price")
         self._validate_number(volume, "Volume", allow_zero=True)
 
-        session_date = timestamp.date()
+        session_date = self._session_date(timestamp)
 
         if self.current_session_date is None:
             self.current_session_date = session_date
@@ -171,7 +189,8 @@ class SessionValueAreaManager:
             "reference_levels": self.get_reference_levels(),
             "current_profile": self.get_current_profile(),
             "completed_sessions": self.completed_sessions,
-            "timezone": "UTC"
+            "timezone": session_rule_timezone_label(self.session_rule),
+            "session_rule": self.session_rule
         }
 
     def reset(self):

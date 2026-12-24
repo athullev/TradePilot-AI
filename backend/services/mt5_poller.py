@@ -5,6 +5,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+from services.instruments import cfd_spec_registry
 from services.mt5_adapter import mt5_market_data_adapter
 
 
@@ -28,8 +29,14 @@ class MT5MarketDataPoller:
     POLL_INTERVAL_SECONDS = 1.0
     RECONNECT_INTERVAL_SECONDS = 5.0
 
-    def __init__(self, adapter=mt5_market_data_adapter):
+    def __init__(
+        self,
+        adapter=mt5_market_data_adapter,
+        spec_registry=cfd_spec_registry,
+    ):
         self.adapter = adapter
+        self.spec_registry = spec_registry
+        self._specs_need_refresh = True
 
         self._task = None
         self._stop_event = None
@@ -183,6 +190,7 @@ class MT5MarketDataPoller:
             try:
                 result = self.adapter.connect()
                 logger.info("MT5 connection: %s", result)
+                self._specs_need_refresh = True
 
             except Exception:
                 logger.exception("MT5 connection attempt failed.")
@@ -210,6 +218,8 @@ class MT5MarketDataPoller:
             return {
                 "connected": False,
             }
+
+        self._refresh_symbol_specs()
 
         for symbol in self.SYMBOLS:
             try:
@@ -292,6 +302,39 @@ class MT5MarketDataPoller:
         return {
             "connected": True,
         }
+
+    def _refresh_symbol_specs(self):
+        """
+        Read broker symbol specifications (read-only) after a (re)connect,
+        and retry any that are still unknown. Failures never stop quote
+        polling; the spec simply stays unknown.
+        """
+        for symbol in self.SYMBOLS:
+            current = self.spec_registry.get(symbol)
+
+            if current.is_known and not self._specs_need_refresh:
+                continue
+
+            try:
+                spec = self.adapter.read_symbol_spec(symbol)
+            except Exception:
+                logger.warning(
+                    "Could not read MT5 specification for %s.",
+                    symbol,
+                    exc_info=True,
+                )
+                continue
+
+            self.spec_registry.update(spec)
+
+            if not spec.is_known and current.reason != spec.reason:
+                logger.warning(
+                    "MT5 specification for %s is unknown: %s",
+                    symbol,
+                    spec.reason,
+                )
+
+        self._specs_need_refresh = False
 
     async def _wait(self, seconds: float):
         try:

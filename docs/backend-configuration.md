@@ -116,3 +116,114 @@ endpoints (`/strategy/evaluate`, `/strategy/score`) never need the key.
   would not help yet and would also change the production file. When the
   `market_events` table grows large, an index on `(symbol, id)` is the
   first candidate.
+
+## Phase 3: trading engine validation
+
+### Instrument specifications
+
+Futures and CFD specifications are kept completely separate
+(`backend/services/instruments.py`).
+
+| Instrument | Where its values come from |
+|---|---|
+| NQ, YM futures | Exchange contract facts: NQ tick 0.25, YM tick 1.0, CME trading day |
+| USTEC, USTECH100M, US30, US30M CFDs | Read from the broker with MT5 `symbol_info()` (read-only) |
+
+- CFD `trade_tick_size`, `point` and `digits` must be finite and positive,
+  `point` must equal 10^-digits, and the tick size must be a whole multiple
+  of `point`. Otherwise the spec is **unknown**, with the reason.
+- Nothing is guessed: there is no 1.0 fallback. While a spec is unknown,
+  calculations that need a tick size refuse to run.
+- Specs are read after every MT5 (re)connect and retried while unknown.
+  They are kept in memory only (not written to the database), so they are
+  unknown until MT5 has been reachable since the backend started.
+- Current specs: `GET /mt5/status` -> `symbol_specs`.
+- Analysis parameters are tunable judgement values, not market facts:
+
+| Symbol | Regime buffer (points) | TPO row size (points) |
+|---|---|---|
+| NQ, USTEC, USTECH100M | 10 | 5 |
+| YM, US30, US30M | 30 | 10 |
+
+A TPO row size must be an exact multiple of the broker tick size, otherwise
+the profile reports "unavailable".
+
+### Order flow for CFDs stays unavailable
+
+MT5 supplies CFD quotes only. Posting a CFD trade to `/order-flow/analyze`
+or `/order-flow/analyze/batch` returns 422 and stores nothing. CFD summaries
+return `order_flow_available: false` and `summary: null`; no CFD analyzer
+(and so no zero-filled CVD) is ever created.
+
+### Sessions
+
+| Session | Meaning | Rule |
+|---|---|---|
+| `new_york_rth` | Analytical reference only | Date D if the New York time is in [09:30, 16:00) on weekday D |
+| `analytical_day` | Analytical grouping only | [previous weekday 18:00, D 18:00) New York time; at or after 18:00 counts toward the next day; weekends roll to Monday |
+| CME trading day | NQ/YM futures | Same 18:00 New York roll (CME 17:00 Central); 17:00-18:00 New York daily halt |
+
+- All conversions use `zoneinfo("America/New_York")`, so daylight saving is
+  handled by the tz database. 30-minute periods count elapsed real time from
+  the session start, so a DST change cannot shift them.
+- **Broker trading hours are unknown.** The MetaTrader5 Python package has
+  no trading-session function, and `symbol_info().session_open` and
+  `session_close` are prices, not times. Broker availability is reported
+  only as the broker trade mode and the quotes actually observed.
+- Exchange holidays and early closes are not modelled.
+- Futures order-flow session value areas now roll on the CME trading day
+  instead of UTC midnight.
+
+### Near VAH / near VAL
+
+One definition is shared by the strategy engine, the integration and the
+scorer (`backend/services/value_area.py`): price is near VAH (or VAL) when it
+is within 10% of the value-area width **on either side** of the level. If
+both apply, the closer level wins; an exact tie counts as neither.
+
+### Alert identity
+
+- The live pipeline gives strategy evaluation the stored `event_id`
+  (SQLite AUTOINCREMENT, never reused).
+- `processed_trade_count` is no longer used as an identity: it restarted
+  after a reset or restart and silently suppressed new alerts.
+- With a market bar: at most one alert per symbol, market type, strategy,
+  direction, session date and 1-minute bar. Without one: the stable event
+  identity. The identity is stored in the alert payload (`alert_identity`).
+
+### Quote-derived Time-at-Price Profile
+
+`GET /market-profile/tpo/{broker_symbol}?session_date=YYYY-MM-DD&segment=new_york_rth|analytical_day`
+
+- **Read-only.** It never writes to the database and needs no API key.
+- Uses only genuine MT5 quotes for that exact broker symbol (`source`
+  `mt5:<broker symbol>`, `data_quality` broker, `event_type` quote). Test,
+  manual and synthetic rows are excluded, and USTEC is never mixed with
+  USTECH100M.
+- **Not a volume profile.** No volume, CVD or aggressor data is used or
+  produced.
+
+**Calculation** (pure module `backend/services/tpo_profile.py`):
+
+- **Exact integer prices.** Prices become exact integer ticks. A price off
+  the tick grid is excluded, never rounded.
+- **Half-tick midpoint.** The midpoint is kept in half-ticks (`bid_ticks +
+  ask_ticks`) and never rounded.
+- **Rows.** `row = floor(mid_half_ticks / (2 x ticks_per_row))`. A midpoint
+  exactly on a row edge belongs to the upper row.
+- **Periods.** Each 30-minute period marks every row between its lowest and
+  highest sampled midpoint, once per row.
+- **POC.** The row with the most TPOs. Ties go to the row nearest the
+  centre of the profile range, then the lower row.
+- **70% value area.** `target = ceil(70 x total / 100)`. Starting from the
+  POC, compare the next two rows above with the next two below and add the
+  larger pair. If the pairs are equal, add both. If one side has no rows
+  left, take the other. The area may overshoot the target.
+- **Initial balance** (RTH only). The first two periods.
+
+**Limitations:**
+
+- The poller samples about once per second, so moves between samples can
+  be missed.
+- Marked ranges assume price passed through the rows in between.
+- Quotes are only those the poller stored while it was running.

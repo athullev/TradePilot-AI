@@ -2,7 +2,7 @@
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from schemas.market_data import MarketEvent
@@ -343,3 +343,69 @@ def acknowledge_strategy_alert(alert_id: int):
 if __name__ == "__main__":
     initialize_database()
     print("TradePilot AI database initialized successfully!")
+
+
+def get_broker_quotes(
+    broker_symbol: str,
+    canonical_symbol: str,
+    start: datetime,
+    end: datetime,
+) -> list[dict]:
+    """
+    Read genuine MT5 broker quotes for one broker symbol in [start, end).
+
+    Read-only: a single SELECT. Only rows written by the MT5 adapter are
+    returned (source "mt5:<broker symbol>", data_quality "broker",
+    event_type "quote", market_type "cfd"), so test, synthetic and manual
+    rows are never included, and broker symbols that share a canonical
+    symbol (for example USTEC and USTECH100M) are never mixed.
+    """
+
+    if start.tzinfo is None or end.tzinfo is None:
+        raise ValueError("Quote window bounds must be timezone-aware.")
+
+    start = start.astimezone(timezone.utc)
+    end = end.astimezone(timezone.utc)
+
+    # Coarse text bounds widened by a minute; the exact [start, end)
+    # filter is applied after parsing each timestamp.
+    lower = (start - timedelta(minutes=1)).isoformat()
+    upper = (end + timedelta(minutes=1)).isoformat()
+
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT id, timestamp, bid, ask
+            FROM market_events
+            WHERE source = ?
+              AND symbol = ?
+              AND market_type = 'cfd'
+              AND event_type = 'quote'
+              AND data_quality = 'broker'
+              AND timestamp >= ?
+              AND timestamp < ?
+            ORDER BY timestamp, id
+            """,
+            (f"mt5:{broker_symbol}", canonical_symbol, lower, upper),
+        ).fetchall()
+
+    quotes = []
+
+    for event_id, timestamp_text, bid, ask in rows:
+        try:
+            timestamp = datetime.fromisoformat(timestamp_text)
+        except (TypeError, ValueError):
+            continue
+
+        if timestamp.tzinfo is None:
+            continue
+
+        if start <= timestamp < end:
+            quotes.append({
+                "id": event_id,
+                "timestamp": timestamp,
+                "bid": bid,
+                "ask": ask,
+            })
+
+    return quotes
