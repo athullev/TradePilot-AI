@@ -1,0 +1,286 @@
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from schemas.market_data import MarketEvent
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = PROJECT_ROOT / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+DATABASE_PATH = DATA_DIR / "tradepilot.db"
+
+
+def get_connection():
+    """Create and return a SQLite database connection."""
+    return sqlite3.connect(DATABASE_PATH)
+
+
+def initialize_database():
+    """Create all TradePilot AI database tables."""
+    with get_connection() as connection:
+
+        # Market events
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS market_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                market_type TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                bid REAL,
+                ask REAL,
+                last_price REAL,
+                volume REAL,
+                aggressor_side TEXT NOT NULL,
+                source TEXT NOT NULL,
+                data_quality TEXT NOT NULL
+            )
+        """)
+
+        # Strategy alerts
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS strategy_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                market_type TEXT NOT NULL,
+                strategy TEXT NOT NULL,
+                direction TEXT,
+                score INTEGER,
+                setup_quality TEXT,
+                status TEXT NOT NULL DEFAULT 'new',
+                message TEXT,
+                dedupe_key TEXT NOT NULL UNIQUE,
+                payload_json TEXT NOT NULL,
+                acknowledged_at TEXT
+            )
+        """)
+
+        connection.commit()
+
+
+def get_value(value):
+    """Convert enum values into database-compatible values."""
+    return value.value if hasattr(value, "value") else value
+
+
+# --------------------------------------------------
+# MARKET EVENT STORAGE
+# --------------------------------------------------
+
+def save_market_event(event: MarketEvent):
+    """Save a market event into the SQLite database."""
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            INSERT INTO market_events (
+                timestamp, symbol, market_type, event_type,
+                bid, ask, last_price, volume,
+                aggressor_side, source, data_quality
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            event.timestamp.isoformat(),
+            get_value(event.symbol),
+            get_value(event.market_type),
+            get_value(event.event_type),
+            event.bid,
+            event.ask,
+            event.last_price,
+            event.volume,
+            get_value(event.aggressor_side),
+            event.source,
+            get_value(event.data_quality)
+        ))
+
+        connection.commit()
+        return cursor.lastrowid
+
+
+def get_market_events(symbol: str | None = None, limit: int = 100):
+    """Retrieve the latest saved market events."""
+    query = """
+        SELECT id, timestamp, symbol, market_type, event_type,
+               bid, ask, last_price, volume,
+               aggressor_side, source, data_quality
+        FROM market_events
+    """
+
+    parameters = []
+
+    if symbol:
+        query += " WHERE symbol = ?"
+        parameters.append(symbol.upper())
+
+    query += " ORDER BY id DESC LIMIT ?"
+    parameters.append(limit)
+
+    with get_connection() as connection:
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(query, parameters).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+# --------------------------------------------------
+# STRATEGY ALERT STORAGE
+# --------------------------------------------------
+
+def save_strategy_alert(
+    symbol: str,
+    market_type: str,
+    strategy: str,
+    direction: str | None,
+    score: int | None,
+    setup_quality: str | None,
+    message: str,
+    payload: dict,
+    dedupe_key: str
+):
+    """
+    Save a strategy alert.
+
+    The dedupe_key prevents the same alert from being
+    inserted more than once.
+    """
+
+    if not dedupe_key or not dedupe_key.strip():
+        raise ValueError("A non-empty dedupe_key is required.")
+
+    if not isinstance(payload, dict):
+        raise ValueError("Alert payload must be a dictionary.")
+
+    payload_json = json.dumps(payload, default=str)
+
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            INSERT OR IGNORE INTO strategy_alerts (
+                created_at,
+                symbol,
+                market_type,
+                strategy,
+                direction,
+                score,
+                setup_quality,
+                status,
+                message,
+                dedupe_key,
+                payload_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)
+        """, (
+            datetime.now(timezone.utc).isoformat(),
+            symbol.upper(),
+            market_type.lower(),
+            strategy,
+            direction,
+            score,
+            setup_quality,
+            message,
+            dedupe_key,
+            payload_json
+        ))
+
+        connection.commit()
+
+        if cursor.rowcount == 1:
+            return {
+                "status": "created",
+                "alert_id": cursor.lastrowid,
+                "duplicate": False
+            }
+
+        existing = connection.execute("""
+            SELECT id
+            FROM strategy_alerts
+            WHERE dedupe_key = ?
+        """, (dedupe_key,)).fetchone()
+
+        return {
+            "status": "duplicate",
+            "alert_id": existing[0] if existing else None,
+            "duplicate": True
+        }
+
+
+def get_strategy_alerts(
+    symbol: str | None = None,
+    status: str | None = None,
+    limit: int = 100
+):
+    """Retrieve strategy alerts with optional filters."""
+
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        raise ValueError("Limit must be an integer.")
+
+    if limit < 1 or limit > 1000:
+        raise ValueError("Limit must be between 1 and 1000.")
+
+    query = """
+        SELECT *
+        FROM strategy_alerts
+        WHERE 1 = 1
+    """
+
+    parameters = []
+
+    if symbol:
+        query += " AND symbol = ?"
+        parameters.append(symbol.upper())
+
+    if status:
+        query += " AND status = ?"
+        parameters.append(status.lower())
+
+    query += " ORDER BY id DESC LIMIT ?"
+    parameters.append(limit)
+
+    with get_connection() as connection:
+        connection.row_factory = sqlite3.Row
+        rows = connection.execute(query, parameters).fetchall()
+
+    alerts = []
+
+    for row in rows:
+        alert = dict(row)
+        alert["payload"] = json.loads(alert.pop("payload_json"))
+        alerts.append(alert)
+
+    return alerts
+
+
+def acknowledge_strategy_alert(alert_id: int):
+    """Mark a strategy alert as acknowledged."""
+
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            UPDATE strategy_alerts
+            SET status = 'acknowledged',
+                acknowledged_at = ?
+            WHERE id = ?
+        """, (
+            datetime.now(timezone.utc).isoformat(),
+            alert_id
+        ))
+
+        connection.commit()
+
+        if cursor.rowcount == 0:
+            return {
+                "status": "not_found",
+                "alert_id": alert_id
+            }
+
+        return {
+            "status": "success",
+            "alert_id": alert_id,
+            "message": "Alert acknowledged successfully."
+        }
+
+
+if __name__ == "__main__":
+    initialize_database()
+    print("TradePilot AI database initialized successfully!")
