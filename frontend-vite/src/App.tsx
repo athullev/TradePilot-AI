@@ -26,6 +26,7 @@ import { PaperTradingPage } from './pages/PaperTradingPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TradeMonitorPage } from './pages/TradeMonitorPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ElliottWavePage } from './pages/ElliottWavePage';
 
 const SETTINGS_STORAGE_KEY = 'tradepilot_settings_v1';
 
@@ -127,9 +128,11 @@ export default function App() {
           />
         );
       case 'strategies':
-        return <StrategyCentrePage />;
+        return <StrategyCentrePage onNavigate={setActivePage} />;
       case 'order-flow':
         return <OrderFlowPage />;
+      case 'elliott-wave':
+        return <ElliottWavePage />;
       case 'alerts':
         return (
           <AlertsPage

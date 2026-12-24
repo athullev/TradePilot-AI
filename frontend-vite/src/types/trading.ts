@@ -6,6 +6,7 @@ export type NavPageId =
   | 'charts'
   | 'strategies'
   | 'order-flow'
+  | 'elliott-wave'
   | 'alerts'
   | 'trade-monitor'
   | 'analytics'

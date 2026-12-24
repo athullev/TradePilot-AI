@@ -12,6 +12,7 @@ import {
   Settings,
   ShieldAlert,
   TrendingUp,
+  Waves,
   X,
 } from 'lucide-react';
 import type { NavPageId } from '../../types/trading';
@@ -33,6 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'charts', label: 'Charts', section: 'Workspace', icon: CandlestickChart },
   { id: 'strategies', label: 'Strategy Centre', section: 'Intelligence', icon: Layers },
   { id: 'order-flow', label: 'Order Flow', section: 'Intelligence', icon: Activity },
+  { id: 'elliott-wave', label: 'Elliott Wave', section: 'Intelligence', icon: Waves },
   { id: 'alerts', label: 'Alerts', section: 'Intelligence', icon: Bell },
   { id: 'trade-monitor', label: 'Trade Monitor', section: 'Execution', icon: Briefcase },
   { id: 'analytics', label: 'Analytics', section: 'Execution', icon: PieChart },

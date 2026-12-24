@@ -28,6 +28,7 @@ KINDS = {
     "mt5_disconnected", "mt5_reconnected", "market_data_stale",
     "risk_limit_reached", "execution_stopped", "kill_switch",
     "account_warning", "protective_stop_missing", "system",
+    "elliott_wave",  # Elliott Wave analysis alerts (analysis only; never an order event)
 }
 SEVERITIES = ("info", "success", "warning", "critical")
 

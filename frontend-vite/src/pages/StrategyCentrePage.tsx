@@ -11,7 +11,7 @@ import {
 } from 'recharts';
 import { Check, Pause, Play } from 'lucide-react';
 import { MOCK_STRATEGIES } from '../lib/api/mockData';
-import type { StrategyItem } from '../types/trading';
+import type { NavPageId, StrategyItem } from '../types/trading';
 import { DataBadge, DataNotice, DataStatePanel, SectionHeader } from '../components/ui/Primitives';
 import { getRuntimeApiConfig } from '../lib/api/config';
 import { useStrategyCatalog } from '../lib/api/useBackendData';
@@ -201,8 +201,33 @@ function MockStrategyCentre() {
   );
 }
 
-export function StrategyCentrePage() {
-  return getRuntimeApiConfig().dataMode === 'mock' ? <MockStrategyCentre /> : <LiveStrategyCentre />;
+/** Optional entry to the Elliott Wave workspace (analysis only). */
+function ElliottWaveEntry({ onNavigate }: { onNavigate?: (page: NavPageId) => void }) {
+  if (!onNavigate) return null;
+  return (
+    <div className="surface-panel flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
+      <div>
+        <p className="text-sm font-medium text-[#F1EFEA]">Elliott Wave Intelligence</p>
+        <p className="text-xs text-[#9A958B]">Universal MT5 scanner, Classic and Modern wave counts, trajectories and alerts. Analysis only.</p>
+      </div>
+      <button
+        type="button"
+        onClick={() => onNavigate('elliott-wave')}
+        className="rounded-md border border-[#2C2A24] bg-[#191815] px-3 py-1.5 text-xs font-medium text-[#D8D4CC] hover:text-[#F1EFEA] cursor-pointer"
+      >
+        Open Elliott Wave
+      </button>
+    </div>
+  );
+}
+
+export function StrategyCentrePage({ onNavigate }: { onNavigate?: (page: NavPageId) => void } = {}) {
+  return (
+    <div className="space-y-6">
+      <ElliottWaveEntry onNavigate={onNavigate} />
+      {getRuntimeApiConfig().dataMode === 'mock' ? <MockStrategyCentre /> : <LiveStrategyCentre />}
+    </div>
+  );
 }
 
 const INSTRUMENT_LABELS: Record<string, string> = {

@@ -1,0 +1,485 @@
+"""
+Universal instrument scanner (spec H1, H2).
+
+Discovers the full terminal universe through the read-only port, keeps
+every discovered symbol visible in coverage, and analyses eligible streams
+in bounded, resumable batches with per-symbol fault isolation. Timeframes
+are processed slow to fast so lower frames join already-published higher
+snapshots by exact as-of time. The background loop is opt-in
+(TRADEPILOT_ELLIOTT_SCANNER=1) and never places orders.
+
+Per-symbol states: DISCOVERED, ELIGIBLE, WAITING_FOR_HISTORY, ANALYSING,
+ANALYSED, INSUFFICIENT_HISTORY, NO_LIVE_QUOTE, MARKET_CLOSED,
+SELECTION_REQUIRED, UNMAPPED, AMBIGUOUS, UNAVAILABLE, ERROR, EXCLUDED.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+import time as _time
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from . import alerts, multi_timeframe, store
+from .engine import AnalysisEngine, InstrumentSpec
+from .mt5_port import TIMEFRAME_SECONDS, ForbiddenCallError, ReadOnlyMT5Port, quality_report
+from .records import StreamKey
+
+logger = logging.getLogger(__name__)
+
+STATES = ("DISCOVERED", "ELIGIBLE", "WAITING_FOR_HISTORY", "ANALYSING", "ANALYSED", "INSUFFICIENT_HISTORY",
+          "NO_LIVE_QUOTE", "MARKET_CLOSED", "SELECTION_REQUIRED", "UNMAPPED", "AMBIGUOUS", "UNAVAILABLE", "ERROR",
+          "EXCLUDED")
+TRANSITIONS = {
+    "DISCOVERED": "Returned by symbols_get(); not yet checked.",
+    "ELIGIBLE": "Passed include/exclude and metadata checks; queued.",
+    "EXCLUDED": "Matched an exclusion rule or operator exclusion.",
+    "ANALYSING": "History requested; analysis running.",
+    "ANALYSED": "At least one timeframe produced a snapshot.",
+    "INSUFFICIENT_HISTORY": "Fewer completed bars than the configured minimum on every timeframe.",
+    "WAITING_FOR_HISTORY": "Terminal returned no bars yet; retried on the next pass.",
+    "SELECTION_REQUIRED": "Not in Market Watch and symbol_select is disabled.",
+    "NO_LIVE_QUOTE": "History analysed but no current quote is available.",
+    "MARKET_CLOSED": "Quote older than three bars of the fastest scanned timeframe.",
+    "UNAVAILABLE": "No longer returned by the terminal, or not found.",
+    "ERROR": "Unexpected failure isolated to this symbol.",
+    "AMBIGUOUS": "Reserved for explicit mappings with more than one candidate (no silent merge).",
+    "UNMAPPED": "Reserved for explicit mappings without a candidate.",
+}
+SCAN_ORDER = multi_timeframe.ORDER  # slow to fast
+
+
+def _flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    return default if raw is None else raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def scanner_enabled() -> bool:
+    return _flag("TRADEPILOT_ELLIOTT_WAVE", True) and _flag("TRADEPILOT_ELLIOTT_SCANNER", False)
+
+
+@dataclass
+class ScannerConfig:
+    timeframes: Tuple[str, ...] = ("D1", "H4", "H1")
+    history_bars: int = 600
+    min_bars: int = 120
+    batch_size: int = 25
+    include: Tuple[str, ...] = ("*",)
+    exclude: Tuple[str, ...] = ()
+    categories: Optional[Tuple[str, ...]] = None
+    symbol_pause_seconds: float = 0.0
+    loop_interval_seconds: float = 60.0
+    max_retries: int = 3
+    quote_stale_bars: int = 3
+    broker: str = "MT5"
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.__dict__.items()}
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "ScannerConfig":
+        cfg = cls()
+        for k, v in (d or {}).items():
+            if not hasattr(cfg, k):
+                raise ValueError(f"Unknown scanner setting {k!r}.")
+            if k in ("timeframes", "include", "exclude", "categories") and v is not None:
+                v = tuple(v)
+            setattr(cfg, k, v)
+        bad = [t for t in cfg.timeframes if t not in TIMEFRAME_SECONDS]
+        if bad:
+            raise ValueError(f"Unsupported timeframes {bad}.")
+        if cfg.batch_size < 1 or cfg.history_bars < cfg.min_bars or cfg.min_bars < 20:
+            raise ValueError("Invalid batch/history settings.")
+        return cfg
+
+
+def metadata_hash(meta: Dict[str, Any]) -> str:
+    stable = {k: v for k, v in meta.items() if k not in ("spread", "select", "visible")}
+    return hashlib.sha256(json.dumps(stable, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def alias_groups(symbols: Sequence[str]) -> Dict[str, List[str]]:
+    """Similar names (suffixes, separators, case) reported as mapping conflicts; never merged."""
+    groups: Dict[str, List[str]] = defaultdict(list)
+    for s in symbols:
+        root = re.sub(r"[^A-Z0-9]", "", s.upper())
+        root = re.sub(r"(MICRO|MINI|CASH|SPOT|PRO|ECN|RAW|M|C|I)$", "", root) or root
+        groups[root].append(s)
+    return {k: sorted(v) for k, v in groups.items() if len(v) > 1}
+
+
+def stream_key(cfg: ScannerConfig, symbol: str, timeframe: str) -> str:
+    return f"{cfg.broker}|{symbol}|{timeframe}|BID"
+
+
+class Scanner:
+    def __init__(self, port: Optional[ReadOnlyMT5Port] = None, engine: Optional[AnalysisEngine] = None,
+                 config: Optional[ScannerConfig] = None, clock=_time.time):
+        self.port = port or ReadOnlyMT5Port()
+        self.engine = engine or AnalysisEngine()
+        self.config = config or ScannerConfig.from_dict(store.get_setting("scanner_config", {}) or {})
+        self.clock = clock
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._busy = threading.Lock()
+        self.progress: Dict[str, Any] = {"state": "IDLE"}
+
+    # ---------------- discovery ----------------
+
+    def discover(self) -> Dict[str, Any]:
+        status = self.port.status()
+        if status["state"] != "CONNECTED":
+            alerts.emit(alerts.data_event("DATA_HEALTH", "warning", f"MT5 terminal {status['state'].lower()}.",
+                                          "Elliott scanner: MT5 not connected", key_parts=(status["state"],)))
+            return {"ok": False, "status": status}
+        result = self.port.discover()
+        if not result["ok"]:
+            return {"ok": False, "error": result.get("error")}
+        changes = store.upsert_instruments(result["symbols"], metadata_hash)
+        for sym in result["symbols"]:
+            self._eligibility(sym)
+        if any(changes.values()):
+            parts = ", ".join(f"{k}: {len(v)}" for k, v in changes.items() if v)
+            alerts.emit(alerts.data_event("DATA_HEALTH", "info", f"Symbol universe changed ({parts}).",
+                                          "Elliott scanner: universe changed",
+                                          key_parts=(json.dumps(changes, sort_keys=True),)))
+        conflicts = alias_groups([s["name"] for s in result["symbols"]])
+        store.set_setting("alias_conflicts", conflicts)
+        store.set_setting("last_discovery", {"at": self.clock(), "received": result["received"],
+                                             "total_reported": result["total_reported"],
+                                             "complete": result["complete"], "note": result.get("note")})
+        return {"ok": True, "received": result["received"], "changes": changes, "alias_conflicts": len(conflicts),
+                "complete": result["complete"]}
+
+    def _eligibility(self, meta: Dict[str, Any]) -> str:
+        sym = meta["name"]
+        cfg = self.config
+        row = store.get_instrument(sym)
+        if row and row["excluded"]:
+            state, reason = "EXCLUDED", "Excluded by operator."
+        elif not any(fnmatch.fnmatchcase(sym, p) for p in cfg.include):
+            state, reason = "EXCLUDED", "Not matched by include patterns."
+        elif any(fnmatch.fnmatchcase(sym, p) for p in cfg.exclude):
+            state, reason = "EXCLUDED", "Matched an exclude pattern."
+        elif cfg.categories and meta.get("category") not in cfg.categories:
+            state, reason = "EXCLUDED", f"Category {meta.get('category')} not selected."
+        elif not meta.get("trade_tick_size") and not meta.get("point"):
+            state, reason = "UNAVAILABLE", "No tick size or point in contract metadata."
+        else:
+            if row and row["state"] not in ("DISCOVERED", "EXCLUDED", "UNAVAILABLE"):
+                return row["state"]
+            state, reason = "ELIGIBLE", TRANSITIONS["ELIGIBLE"]
+        store.set_instrument_state(sym, state, reason)
+        return state
+
+    # ---------------- analysis ----------------
+
+    def _spec(self, meta: Dict[str, Any]) -> InstrumentSpec:
+        tick = meta.get("trade_tick_size") or meta.get("point")
+        return InstrumentSpec(symbol=meta["name"], tick=float(tick), point=meta.get("point"), digits=meta.get("digits"),
+                              broker=self.config.broker, category=meta.get("category", "UNKNOWN"))
+
+    def scan_symbol(self, symbol: str) -> Dict[str, Any]:
+        row = store.get_instrument(symbol)
+        if row is None:
+            return {"symbol": symbol, "state": "UNAVAILABLE", "reason": "Not discovered."}
+        meta = row["metadata"]
+        if row["state"] == "EXCLUDED" or not row["present"]:
+            return {"symbol": symbol, "state": row["state"], "reason": row["state_reason"]}
+        store.set_instrument_state(symbol, "ANALYSING", TRANSITIONS["ANALYSING"])
+        try:
+            outcome = self._scan_symbol(symbol, meta)
+        except ForbiddenCallError:
+            raise
+        except Exception as error:  # fault isolation: one symbol never stops the scan
+            logger.exception("Elliott scan failed for one symbol")
+            outcome = {"symbol": symbol, "state": "ERROR", "reason": f"{type(error).__name__}: {str(error)[:200]}"}
+            alerts.emit(alerts.data_event("DATA_HEALTH", "warning", f"Scan failed: {outcome['reason']}",
+                                          f"Elliott scanner: {symbol} failed", symbol=symbol,
+                                          key_parts=(outcome["reason"][:60],)))
+        store.set_instrument_state(symbol, outcome["state"], outcome.get("reason"))
+        return outcome
+
+    def _scan_symbol(self, symbol: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+        cfg = self.config
+        spec = self._spec(meta)
+        tfs = [t for t in SCAN_ORDER if t in cfg.timeframes]
+        per_tf: Dict[str, str] = {}
+        published: Dict[str, Dict[str, Any]] = {}
+        selection_needed = False
+        for tf in tfs:
+            key = stream_key(cfg, symbol, tf)
+            prev_stream = store.get_stream(key) or {}
+            result = self.port.rates(symbol, tf, cfg.history_bars)
+            if result.error is not None and not result.bars:
+                err = result.error
+                if not meta.get("visible") and not self.port.allow_symbol_select:
+                    state, reason = "SELECTION_REQUIRED", TRANSITIONS["SELECTION_REQUIRED"]
+                    selection_needed = True
+                elif err.get("class") == "NOT_FOUND":
+                    state, reason = "UNAVAILABLE", "Terminal reports symbol not found."
+                elif err.get("transient"):
+                    state, reason = "WAITING_FOR_HISTORY", f"Transient terminal error {err.get('class')}."
+                else:
+                    state, reason = "WAITING_FOR_HISTORY", f"No history returned ({err.get('class')})."
+                retries = (prev_stream.get("retry_count") or 0) + 1
+                store.upsert_stream(key, symbol, tf, state=state, reason=reason, requested=cfg.history_bars,
+                                    received=0, retry_count=retries, last_error=json.dumps(err),
+                                    next_due_at=self.clock() + min(3600, 60 * 2 ** min(retries, 6)))
+                per_tf[tf] = state
+                continue
+            q = quality_report(result, now=self.clock())
+            if len(result.bars) < cfg.min_bars:
+                store.upsert_stream(key, symbol, tf, state="INSUFFICIENT_HISTORY",
+                                    reason=f"{len(result.bars)} completed bars < minimum {cfg.min_bars}.",
+                                    requested=cfg.history_bars, received=result.received, quality=q,
+                                    first_bar=q["first"], last_bar=q["last"], retry_count=0,
+                                    next_due_at=self._next_due(tf, q["last"]))
+                per_tf[tf] = "INSUFFICIENT_HISTORY"
+                continue
+            if prev_stream.get("last_bar") == q["last"] and prev_stream.get("latest_snapshot_id") \
+                    and prev_stream.get("state") == "ANALYSED":
+                # Incremental: no newly completed bar -> keep the published snapshot.
+                snap = store.get_snapshot(prev_stream["latest_snapshot_id"])
+                if snap is not None:
+                    published[tf] = snap
+                    per_tf[tf] = "ANALYSED"
+                    continue
+            higher = {}
+            for htf in multi_timeframe.higher_frames(tf):
+                if htf in published:
+                    knowledge = result.bars[-1].available_at or result.bars[-1].time
+                    cand = published[htf]
+                    higher[htf] = cand if (cand.get("knowledge_time") or 0) <= knowledge else \
+                        store.latest_snapshot(symbol, htf, as_of=knowledge)
+            source_kind = "MT5_LIVE"
+            snap = self.engine.analyse(StreamKey(cfg.broker, symbol, tf), spec, result.bars, forming=result.forming,
+                                       timeframe_seconds=TIMEFRAME_SECONDS[tf], source_kind=source_kind,
+                                       time_basis=result.time_basis, quality=q, higher_snapshots=higher or None)
+            prev_snap = store.get_snapshot(prev_stream["latest_snapshot_id"]) if prev_stream.get("latest_snapshot_id") else None
+            store.save_snapshot(key, snap)
+            alerts.emit_all(alerts.derive_events(prev_snap, snap))
+            summary = self._summary(snap)
+            store.upsert_stream(key, symbol, tf, state="ANALYSED", reason=None, requested=cfg.history_bars,
+                                received=result.received, quality=q, first_bar=q["first"], last_bar=q["last"],
+                                last_analysis_at=store.utc_now(), next_due_at=self._next_due(tf, q["last"]),
+                                retry_count=0, last_error=None, latest_snapshot_id=snap["snapshot_id"], summary=summary)
+            published[tf] = snap
+            per_tf[tf] = "ANALYSED"
+        if "ANALYSED" in per_tf.values():
+            quote = self.port.quote(symbol)
+            if not quote.get("available"):
+                return {"symbol": symbol, "state": "NO_LIVE_QUOTE", "reason": TRANSITIONS["NO_LIVE_QUOTE"],
+                        "timeframes": per_tf}
+            fastest = min(TIMEFRAME_SECONDS[t] for t in tfs)
+            if quote.get("age_seconds") is not None and quote["age_seconds"] > cfg.quote_stale_bars * fastest:
+                return {"symbol": symbol, "state": "MARKET_CLOSED", "timeframes": per_tf,
+                        "reason": f"Quote {int(quote['age_seconds'])}s old (stale; market likely closed)."}
+            for tf, snap in published.items():
+                prefs = alerts.effective_prefs({"symbol": symbol, "timeframe": tf})
+                alerts.emit_all(alerts.zone_approach_events(snap, quote, prefs["zone_approach_fraction"]))
+            return {"symbol": symbol, "state": "ANALYSED", "reason": None, "timeframes": per_tf}
+        if selection_needed:
+            return {"symbol": symbol, "state": "SELECTION_REQUIRED", "reason": TRANSITIONS["SELECTION_REQUIRED"],
+                    "timeframes": per_tf}
+        if per_tf and all(v == "INSUFFICIENT_HISTORY" for v in per_tf.values()):
+            return {"symbol": symbol, "state": "INSUFFICIENT_HISTORY", "reason": TRANSITIONS["INSUFFICIENT_HISTORY"],
+                    "timeframes": per_tf}
+        if per_tf and all(v == "UNAVAILABLE" for v in per_tf.values()):
+            return {"symbol": symbol, "state": "UNAVAILABLE", "reason": "Not found on every timeframe.",
+                    "timeframes": per_tf}
+        return {"symbol": symbol, "state": "WAITING_FOR_HISTORY", "reason": TRANSITIONS["WAITING_FOR_HISTORY"],
+                "timeframes": per_tf}
+
+    def _next_due(self, tf: str, last_bar: Optional[int]) -> Optional[float]:
+        if last_bar is None:
+            return None
+        # The bar after the last completed one closes two periods after its open.
+        return float(last_bar + 2 * TIMEFRAME_SECONDS[tf])
+
+    @staticmethod
+    def _summary(snap: Dict[str, Any]) -> Dict[str, Any]:
+        out = {"snapshot_id": snap["snapshot_id"], "source_end": snap["source_end"], "profiles": {}}
+        for pname, prof in snap["profiles"].items():
+            p = prof.get("primary")
+            scen = (prof.get("scenarios") or [None])[0]
+            zone = None
+            if scen and scen.get("path") and scen["path"][0]["zones"]:
+                z = scen["path"][0]["zones"][0]
+                zone = [z["low"], z["high"]]
+            inv = next((i for i in (p or {}).get("invalidations", []) if i.get("level") is not None), None)
+            out["profiles"][pname] = {
+                "status": prof["status"], "dominant": prof["dominance"].get("dominant", False),
+                "template": p and p["template"], "name": p and p["name"], "scale": p and p["scale"],
+                "direction": scen and scen["bias"], "stage": p and f"{p['stage']}/{p['expected_legs']}",
+                "alternates": len(prof.get("alternates", [])), "zone": zone,
+                "invalidation": inv and {"rule_id": inv["rule_id"], "level": inv["level"], "side": inv["side"]},
+                "score": p and p["rank"].get("score"),
+            }
+        return out
+
+    # ---------------- batches ----------------
+
+    def _queue(self) -> List[str]:
+        items = store.list_instruments(limit=100_000, include_absent=False)["items"]
+        now = self.clock()
+        due = []
+        for it in items:
+            if it["state"] in ("EXCLUDED", "UNAVAILABLE"):
+                continue
+            streams = store.list_streams(symbol=it["symbol"])["items"]
+            if streams and all((s.get("next_due_at") or 0) > now for s in streams) and \
+                    len(streams) >= len(self.config.timeframes):
+                continue
+            due.append((-it["priority"], it["symbol"]))
+        return [s for _, s in sorted(due)]
+
+    def run_batch(self, run_id: Optional[str] = None) -> Dict[str, Any]:
+        """One bounded batch; resumes from the unfinished run's cursor."""
+        with self._busy:
+            unfinished = store.unfinished_scan_run()
+            if run_id is None:
+                run_id = unfinished["run_id"] if unfinished else uuid.uuid4().hex[:12]
+                cursor = unfinished["cursor"] if unfinished else 0
+                queue = unfinished["stats"].get("queue") if unfinished and unfinished["stats"].get("queue") else self._queue()
+            else:
+                cursor, queue = 0, self._queue()
+            batch = queue[cursor: cursor + self.config.batch_size]
+            results = []
+            self.progress = {"state": "RUNNING", "run_id": run_id, "done": cursor, "total": len(queue)}
+            for sym in batch:
+                if self._stop.is_set():
+                    break
+                results.append(self.scan_symbol(sym))
+                cursor += 1
+                self.progress["done"] = cursor
+                if self.config.symbol_pause_seconds:
+                    _time.sleep(self.config.symbol_pause_seconds)
+            finished = cursor >= len(queue)
+            store.record_scan_run(run_id, "FINISHED" if finished else "RUNNING", cursor,
+                                  {"queue": None if finished else queue, "total": len(queue),
+                                   "last_batch": [{"symbol": r["symbol"], "state": r["state"]} for r in results]},
+                                  finished=finished)
+            self.progress = {"state": "IDLE" if finished else "PAUSED", "run_id": run_id, "done": cursor,
+                             "total": len(queue)}
+            return {"run_id": run_id, "processed": len(results), "cursor": cursor, "total": len(queue),
+                    "finished": finished, "results": results}
+
+    def run_full(self, discover: bool = True) -> Dict[str, Any]:
+        disc = self.discover() if discover else {"ok": True}
+        if not disc.get("ok"):
+            return {"ok": False, "discovery": disc}
+        before = coverage()
+        batches = 0
+        while True:
+            r = self.run_batch()
+            batches += 1
+            if r["finished"] or self._stop.is_set():
+                break
+        after = coverage()
+        self._coverage_alert(before, after)
+        alerts.deliver_pending()
+        return {"ok": True, "discovery": disc, "batches": batches, "coverage": after}
+
+    def _coverage_alert(self, before: Dict[str, Any], after: Dict[str, Any]) -> None:
+        b, a = before.get("coverage_pct"), after.get("coverage_pct")
+        if b is None or a is None:
+            return
+        if a + 10 <= b:
+            alerts.emit(alerts.data_event("COVERAGE", "warning", f"Coverage fell from {b:.1f}% to {a:.1f}%.",
+                                          "Elliott scanner: coverage degraded", key_parts=(round(a),)))
+        elif b + 10 <= a:
+            alerts.emit(alerts.data_event("COVERAGE", "success", f"Coverage recovered from {b:.1f}% to {a:.1f}%.",
+                                          "Elliott scanner: coverage recovered", key_parts=(round(a),)))
+
+    # ---------------- background ----------------
+
+    def start(self) -> bool:
+        if not scanner_enabled() or (self._thread and self._thread.is_alive()):
+            return False
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="elliott-wave-scanner", daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=10)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.run_full(discover=True)
+            except ForbiddenCallError:
+                logger.error("Elliott scanner stopped: forbidden call attempted.")
+                return
+            except Exception:
+                logger.exception("Elliott scanner pass failed; continuing")
+            self._stop.wait(self.config.loop_interval_seconds)
+
+
+def coverage() -> Dict[str, Any]:
+    items = store.list_instruments(limit=100_000)["items"]
+    streams = store.list_streams(limit=1_000_000)["items"]
+    counts = defaultdict(int)
+    by_cat: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for it in items:
+        counts[it["state"]] += 1
+        by_cat[it["category"]][it["state"]] += 1
+        by_cat[it["category"]]["total"] += 1
+    by_tf: Dict[str, Dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    stale = 0
+    for s in streams:
+        by_tf[s["timeframe"]][s["state"]] += 1
+        by_tf[s["timeframe"]]["total"] += 1
+        if (s.get("quality") or {}).get("stale"):
+            stale += 1
+    total = len(items)
+    excluded = counts["EXCLUDED"]
+    analysed = counts["ANALYSED"] + counts["NO_LIVE_QUOTE"] + counts["MARKET_CLOSED"]
+    denom = total - excluded
+    pct = lambda n, d: (100.0 * n / d) if d else None  # noqa: E731
+    return {
+        "total_discovered": total, "eligible": counts["ELIGIBLE"], "analysed": analysed,
+        "analysing": counts["ANALYSING"], "waiting": counts["WAITING_FOR_HISTORY"],
+        "insufficient_history": counts["INSUFFICIENT_HISTORY"], "unavailable": counts["UNAVAILABLE"],
+        "selection_required": counts["SELECTION_REQUIRED"], "ambiguous": counts["AMBIGUOUS"],
+        "excluded": excluded, "failed": counts["ERROR"], "stale_streams": stale,
+        "coverage_pct": pct(analysed, denom),
+        "by_state": dict(counts),
+        "by_category": {k: dict(v, coverage_pct=pct(v["ANALYSED"] + v["NO_LIVE_QUOTE"] + v["MARKET_CLOSED"],
+                                                     v["total"] - v["EXCLUDED"]))
+                        for k, v in by_cat.items()},
+        "by_timeframe": {k: dict(v, coverage_pct=pct(v["ANALYSED"], v["total"])) for k, v in by_tf.items()},
+        "alias_conflicts": store.get_setting("alias_conflicts", {}),
+        "last_discovery": store.get_setting("last_discovery"),
+    }
+
+
+_scanner: Optional[Scanner] = None
+_scanner_lock = threading.Lock()
+
+
+def get_scanner() -> Scanner:
+    global _scanner
+    with _scanner_lock:
+        if _scanner is None:
+            _scanner = Scanner()
+        return _scanner
+
+
+def reset_scanner() -> None:
+    global _scanner
+    with _scanner_lock:
+        if _scanner is not None:
+            _scanner.stop()
+        _scanner = None

@@ -112,9 +112,24 @@ async def lifespan(app: FastAPI):
             platform_runtime = build_runtime()
             platform_runtime.start()
 
+        # Elliott Wave scanner: analysis only, opt-in (TRADEPILOT_ELLIOTT_SCANNER=1).
+        try:
+            from services.elliott_wave.scanner import get_scanner, scanner_enabled
+
+            if scanner_enabled():
+                get_scanner().start()
+        except Exception:  # never block the platform on the Elliott subsystem
+            logger.exception("Elliott Wave scanner did not start")
+
         yield
 
     finally:
+        try:
+            from services.elliott_wave.scanner import reset_scanner
+
+            reset_scanner()
+        except Exception:
+            pass
         if platform_runtime is not None:
             platform_runtime.stop()
         await mt5_market_data_poller.stop()
@@ -880,3 +895,12 @@ def create_test_alert():
 from api_platform import router as platform_router  # noqa: E402
 
 app.include_router(platform_router)
+
+
+# --------------------------------------------------
+# ELLIOTT WAVE INTELLIGENCE (analysis only)
+# --------------------------------------------------
+
+from api_elliott_wave import router as elliott_wave_router  # noqa: E402
+
+app.include_router(elliott_wave_router)
