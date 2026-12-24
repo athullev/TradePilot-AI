@@ -67,6 +67,22 @@ def get_account():
     return account_service.read()
 
 
+@router.get("/account/summary")
+def get_account_summary():
+    """Account plus daily P/L, open positions and execution mode (Overview)."""
+    account = account_service.read()
+    daily, open_positions = None, None
+    if account.get("status") == "connected":
+        try:
+            daily = execution_service.daily_pnl(account)
+        except Exception:
+            daily = None
+        positions = gateway.call("positions_get")
+        open_positions = None if positions is None else len(positions)
+    return {"account": account, "daily_pnl": daily, "open_positions": open_positions,
+            "execution_mode": execution_service.mode}
+
+
 @router.get("/platform/status")
 def platform_status():
     from main import platform_runtime

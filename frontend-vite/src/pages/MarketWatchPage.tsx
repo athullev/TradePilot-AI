@@ -16,6 +16,8 @@ import { formatAge, formatQuotePrice } from '../lib/api/mappers';
 import { SYMBOL_MAP } from '../lib/api/symbols';
 import { useLiveQuotes } from '../lib/api/useBackendData';
 import { NOT_FROM_QUOTES, QuoteFreshnessBadge } from '../components/live/LiveQuoteBits';
+import { InstrumentSearchPanel, WatchlistTable } from '../components/platform/PlatformPanels';
+import { setChartSymbol } from '../components/platform/BrokerChart';
 
 interface MarketWatchPageProps {
   onSelectChartSymbol: (symbol: IndexSymbol) => void;
@@ -297,7 +299,7 @@ function MockMarketWatch({ onSelectChartSymbol, onNavigate }: MarketWatchPagePro
 }
 
 export function MarketWatchPage(props: MarketWatchPageProps) {
-  return getRuntimeApiConfig().dataMode === 'mock' ? <MockMarketWatch {...props} /> : <LiveMarketWatch {...props} />;
+  return getRuntimeApiConfig().dataMode === 'mock' ? <MockMarketWatch {...props} /> : <PlatformMarketWatch {...props} />;
 }
 
 function LiveMarketWatch({ onSelectChartSymbol, onNavigate }: MarketWatchPageProps) {
@@ -478,6 +480,31 @@ function LiveMarketWatch({ onSelectChartSymbol, onNavigate }: MarketWatchPagePro
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+function PlatformMarketWatch(props: MarketWatchPageProps) {
+  const [selected, setSelected] = useState<string | null>(null);
+  return (
+    <div className="space-y-6">
+      <SectionHeader
+        meta="Live MT5 quotes · all discovered instruments"
+        title="Market Watch"
+        subtitle="Search every instrument the terminal exposes, add it to the watchlist to stream it, and open it on the chart."
+        action={selected ? (
+          <button type="button" onClick={() => { setChartSymbol(selected); props.onNavigate('charts'); }}
+                  className="rounded-lg bg-[#E2C27E] px-3.5 py-1.5 text-xs font-semibold text-[#11100C] cursor-pointer">
+            Chart {selected}
+          </button>
+        ) : undefined}
+      />
+      <WatchlistTable selected={selected} onSelect={setSelected} />
+      <InstrumentSearchPanel />
+      <details className="surface-panel rounded-xl p-4">
+        <summary className="cursor-pointer text-xs text-[#B5B0A6]">USTEC / US30 CFD quote detail (legacy quote store)</summary>
+        <div className="mt-4"><LiveMarketWatch {...props} /></div>
+      </details>
     </div>
   );
 }

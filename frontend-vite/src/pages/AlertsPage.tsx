@@ -6,6 +6,7 @@ import { DataBadge, DataNotice, DataStatePanel, SectionHeader } from '../compone
 import { getRuntimeApiConfig } from '../lib/api/config';
 import { toStrategyAlert } from '../lib/api/mappers';
 import { useStrategyAlerts } from '../lib/api/useBackendData';
+import { NotificationList } from '../components/platform/PlatformPanels';
 
 interface AlertsPageProps {
   alerts: TradingAlert[];
@@ -70,6 +71,16 @@ export function AlertsPage({
             : 'Strategy alerts recorded by the TradePilot backend, plus personal alert rules saved only in this browser.'
         }
       />
+
+      {!mockMode && (
+        <section className="surface-panel rounded-xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#F1EFEA]">Notification history (real time)</h2>
+            <span className="text-[11px] text-[#847F75]">Signals, orders, SL/TP, closures, connection, data-feed and risk-limit events</span>
+          </div>
+          <NotificationList />
+        </section>
+      )}
 
       {!mockMode && <StrategyAlertsPanel />}
 

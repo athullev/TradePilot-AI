@@ -2,11 +2,13 @@ import { useState, type ReactNode } from 'react';
 import {
   Activity,
   BarChart3,
+  Briefcase,
   Bell,
   CandlestickChart,
   Layers,
   LayoutDashboard,
   Menu,
+  PieChart,
   Settings,
   ShieldAlert,
   TrendingUp,
@@ -16,6 +18,7 @@ import type { NavPageId } from '../../types/trading';
 import type { DataMode } from '../../lib/api/config';
 import type { ConnectionSummary } from '../../lib/api/mappers';
 import { MockDataBanner } from '../ui/Primitives';
+import { NotificationBell } from '../platform/PlatformPanels';
 
 interface NavItem {
   id: NavPageId;
@@ -31,6 +34,8 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'strategies', label: 'Strategy Centre', section: 'Intelligence', icon: Layers },
   { id: 'order-flow', label: 'Order Flow', section: 'Intelligence', icon: Activity },
   { id: 'alerts', label: 'Alerts', section: 'Intelligence', icon: Bell },
+  { id: 'trade-monitor', label: 'Trade Monitor', section: 'Execution', icon: Briefcase },
+  { id: 'analytics', label: 'Analytics', section: 'Execution', icon: PieChart },
   { id: 'risk', label: 'Risk Management', section: 'Execution', icon: ShieldAlert },
   { id: 'paper-trading', label: 'Paper Trading', section: 'Execution', icon: BarChart3 },
   { id: 'settings', label: 'Settings', section: 'Execution', icon: Settings },
@@ -171,7 +176,7 @@ export function TerminalShell({
               {accountLabel}
             </p>
             <p className="mt-1 text-[11px] text-[#7A756B]">
-              Read-only MT5 · No real-money execution
+              No real-money execution · Demo orders only in DEMO_AUTO
             </p>
           </div>
         </div>
@@ -234,12 +239,13 @@ export function TerminalShell({
               {connection.label}
             </span>
             <span aria-hidden="true" className="text-[#45423C]">·</span>
-            <span>NAS100 (USTEC) &amp; US30 CFDs</span>
+            <span>MT5 demo · watchlist instruments</span>
             <span aria-hidden="true" className="text-[#45423C]">·</span>
             <span className="font-mono tabular-nums text-[#C9A65C]">{accountLabel}</span>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <NotificationBell />
             <button
               type="button"
               onClick={() => onNavigate('paper-trading')}

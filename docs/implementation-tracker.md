@@ -55,12 +55,19 @@ Branch: `feature/mt5-demo-trading-platform` (from `3fe7606`). Production databas
 
 ## Milestones
 - [x] M0 audit
-- [ ] M1 gateway, account service
-- [ ] M2 instruments, watchlist
-- [ ] M3 broker candles
-- [ ] M4 AMT + provenance
-- [ ] M5 signals
-- [ ] M6 risk, execution, positions, kill switch
-- [ ] M7 notifications (WebSocket), analytics
-- [ ] M8 dashboard
-- [ ] M9 docs, verification
+- [x] M1 gateway, account service
+- [x] M2 instruments, watchlist
+- [x] M3 broker candles
+- [x] M4 AMT + provenance
+- [x] M5 signals
+- [x] M6 risk, execution, positions, kill switch
+- [x] M7 notifications (WebSocket), analytics
+- [x] M8 dashboard
+- [x] M9 docs, verification
+
+## Status (2026-12-24)
+All milestones implemented and tested (backend 920 passed, frontend 37 passed, build OK).
+Full guide: `docs/trading-platform.md`. Open items needing the owner:
+- Enable Algo Trading in MT5 and start with `TRADEPILOT_EXECUTION_MODE=DEMO_AUTO` to verify a live demo order.
+- Provide Fabio Valentini source material if the original rules should replace the TradePilot SL/TP template.
+- A paid futures order-flow feed (e.g. CME via Databento) would be required for CVD/footprint confirmations.

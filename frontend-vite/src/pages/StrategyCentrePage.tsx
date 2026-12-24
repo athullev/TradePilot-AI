@@ -15,6 +15,7 @@ import type { StrategyItem } from '../types/trading';
 import { DataBadge, DataNotice, DataStatePanel, SectionHeader } from '../components/ui/Primitives';
 import { getRuntimeApiConfig } from '../lib/api/config';
 import { useStrategyCatalog } from '../lib/api/useBackendData';
+import { AmtWorkspace } from '../components/platform/AmtWorkspace';
 
 function MockStrategyCentre() {
   const [strategies, setStrategies] = useState<StrategyItem[]>(MOCK_STRATEGIES);
@@ -224,6 +225,9 @@ function LiveStrategyCentre() {
         title="Strategy Centre"
         subtitle="The setups TradePilot evaluates, what each one needs, and where it can run today."
       />
+
+      <AmtWorkspace />
+
 
       {error && !data ? (
         <DataStatePanel kind="error" message={error} onRetry={refresh} />

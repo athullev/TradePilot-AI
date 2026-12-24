@@ -27,6 +27,7 @@ import { SYMBOL_MAP } from '../lib/api/symbols';
 import { liveService, type TpoSegment } from '../lib/api/tradingService';
 import { useResource, useTpoProfile } from '../lib/api/useBackendData';
 import type { TpoResponse } from '../lib/api/backendTypes';
+import { ProvenancePanel } from '../components/platform/AmtWorkspace';
 
 const SYMBOL_OPTIONS: { value: IndexSymbol; label: string }[] = [
   { value: 'NAS100', label: 'NAS100' },
@@ -354,6 +355,8 @@ function LiveOrderFlow() {
           <p className="text-xs text-[#F0B35A]" role="alert">Could not confirm with the backend: {orderFlow.error}</p>
         )}
       </section>
+
+      <ProvenancePanel />
 
       <section className="surface-panel rounded-xl overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-[#22211E] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">

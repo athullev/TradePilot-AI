@@ -7,6 +7,8 @@ import {
   formatCurrency,
 } from '../utils/tradingMath';
 import { DataBadge, SectionHeader } from '../components/ui/Primitives';
+import { ExecutionPanel } from '../components/platform/PlatformPanels';
+import { getRuntimeApiConfig } from '../lib/api/config';
 
 export function RiskManagementPage() {
   const [config, setConfig] = useState<RiskConfig>(MOCK_RISK_CONFIG);
@@ -45,6 +47,8 @@ export function RiskManagementPage() {
         subtitle="Control daily drawdown limits and compute futures contract sizing for NQ, MNQ, YM, and MYM."
         action={<DataBadge kind="simulated" label="Sample account values" />}
       />
+
+      {getRuntimeApiConfig().dataMode === 'live' && <ExecutionPanel />}
 
       <p className="rounded-md border border-[#22211E] bg-[#11110F] px-3 py-2 text-[11px] leading-relaxed text-[#8F8A80]">
         Calculations run in this browser only. The starting account balance, daily P&amp;L and trade counts are

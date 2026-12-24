@@ -22,6 +22,7 @@ import { getRuntimeApiConfig } from '../lib/api/config';
 import { emaOfCloses, formatQuotePrice, toChartCandles, type ChartCandle } from '../lib/api/mappers';
 import { SYMBOL_MAP } from '../lib/api/symbols';
 import { useMt5Status, useQuoteBars } from '../lib/api/useBackendData';
+import { BrokerChart } from '../components/platform/BrokerChart';
 
 interface ChartsPageProps {
   symbol: IndexSymbol;
@@ -287,7 +288,7 @@ function MockCharts({ symbol, onSymbolChange }: ChartsPageProps) {
 }
 
 export function ChartsPage(props: ChartsPageProps) {
-  return getRuntimeApiConfig().dataMode === 'mock' ? <MockCharts {...props} /> : <LiveCharts {...props} />;
+  return getRuntimeApiConfig().dataMode === 'mock' ? <MockCharts {...props} /> : <PlatformCharts {...props} />;
 }
 
 const CHART_OPTIONS = {
@@ -472,6 +473,32 @@ function LiveCharts({ symbol, onSymbolChange }: ChartsPageProps) {
           'Candles are the open/high/low/close of the broker bid/ask midpoint from stored MT5 quotes. No volume.'}{' '}
         Bars are aligned to UTC. Periods without stored quotes have no candle.
       </DataNotice>
+    </div>
+  );
+}
+
+type ChartSource = 'broker' | 'quote';
+
+function PlatformCharts(props: ChartsPageProps) {
+  const [source, setSource] = useState<ChartSource>('broker');
+  return (
+    <div className="space-y-6">
+      {source === 'broker' && (
+        <SectionHeader
+          meta="Broker OHLC · MT5 copy_rates · live updates"
+          title="Charts"
+          subtitle="Any watchlist instrument, M1 to D1, with value-area levels and open-position entry/SL/TP."
+          action={<SegmentedControl options={[{ value: 'broker' as ChartSource, label: 'Broker OHLC' }, { value: 'quote' as ChartSource, label: 'Quote midpoint (USTEC/US30)' }]}
+                                    value={source} onChange={setSource} ariaLabel="Chart source" />}
+        />
+      )}
+      {source === 'broker' ? <BrokerChart /> : (
+        <>
+          <SegmentedControl options={[{ value: 'broker' as ChartSource, label: 'Broker OHLC' }, { value: 'quote' as ChartSource, label: 'Quote midpoint (USTEC/US30)' }]}
+                            value={source} onChange={setSource} ariaLabel="Chart source" />
+          <LiveCharts {...props} />
+        </>
+      )}
     </div>
   );
 }

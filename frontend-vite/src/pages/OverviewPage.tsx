@@ -45,6 +45,7 @@ import {
   SectionHeader,
   SegmentedControl,
 } from '../components/ui/Primitives';
+import { AccountPanel } from '../components/platform/PlatformPanels';
 import { LiveQuoteCards } from '../components/live/LiveQuoteBits';
 import { getRuntimeApiConfig } from '../lib/api/config';
 import { useLiveQuotes } from '../lib/api/useBackendData';
@@ -132,6 +133,8 @@ export function OverviewPage({ onNavigate, onSelectChartSymbol }: OverviewPagePr
           />
         }
       />
+
+      {!mockMode && <AccountPanel />}
 
       {!mockMode && (
         <LiveQuoteCards

@@ -7,6 +7,8 @@ export type NavPageId =
   | 'strategies'
   | 'order-flow'
   | 'alerts'
+  | 'trade-monitor'
+  | 'analytics'
   | 'risk'
   | 'paper-trading'
   | 'settings';

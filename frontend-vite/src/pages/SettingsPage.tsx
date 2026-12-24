@@ -3,6 +3,8 @@ import { ENDPOINTS, normaliseDataMode } from '../lib/api/config';
 import { SYMBOL_MAP } from '../lib/api/symbols';
 import type { ChartTimeframe, IndexSymbol, TerminalSettings } from '../types/trading';
 import { SectionHeader } from '../components/ui/Primitives';
+import { getSessionApiKey, setSessionApiKey } from '../lib/api/client';
+import { requestBrowserNotifications } from '../lib/api/notifications';
 
 interface SettingsPageProps {
   settings: TerminalSettings;
@@ -32,6 +34,8 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
         title="Settings"
         subtitle="Choose the data source, the FastAPI backend URL and your default chart preferences."
       />
+
+      <SessionSecurityPanel />
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         <div className="surface-panel rounded-xl p-5 space-y-5 xl:col-span-2">
@@ -205,5 +209,42 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
         </aside>
       </form>
     </div>
+  );
+}
+
+function SessionSecurityPanel() {
+  const [key, setKey] = useState('');
+  const [hasKey, setHasKey] = useState(() => Boolean(getSessionApiKey()));
+  const [permission, setPermission] = useState<string>(
+    (globalThis as { Notification?: typeof Notification }).Notification?.permission ?? 'unsupported');
+
+  return (
+    <section className="surface-panel rounded-xl p-5 space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold text-[#F1EFEA]">Backend API key and browser alerts</h2>
+        <p className="mt-0.5 text-xs text-[#847F75]">
+          If the backend sets TRADEPILOT_API_KEY, enter it here to change the watchlist, strategy switches or kill switch.
+          The key is kept in this browser tab's session only. It is never saved to disk or built into the app.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)}
+               placeholder={hasKey ? 'Key set for this session' : 'API key (optional)'}
+               className="min-w-[240px] rounded-md border border-[#272622] bg-[#11110F] px-3 py-1.5 text-xs text-[#F1EFEA] outline-none focus:border-[#544A32]" />
+        <button type="button" onClick={() => { setSessionApiKey(key.trim() || null); setHasKey(Boolean(key.trim())); setKey(''); }}
+                className="rounded-md border border-[#3A3630] px-3 py-1.5 text-xs text-[#D8D3C8] hover:border-[#544A32] cursor-pointer">Use key</button>
+        {hasKey && (
+          <button type="button" onClick={() => { setSessionApiKey(null); setHasKey(false); }}
+                  className="rounded-md border border-[#3A3630] px-3 py-1.5 text-xs text-[#9A958B] cursor-pointer">Forget key</button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-[#B5B0A6]">
+        <span>Browser notifications: <b>{permission}</b></span>
+        {permission === 'default' && (
+          <button type="button" onClick={async () => setPermission(await requestBrowserNotifications())}
+                  className="rounded-md border border-[#3A3630] px-3 py-1.5 text-xs text-[#D8D3C8] cursor-pointer">Enable browser notifications</button>
+        )}
+      </div>
+    </section>
   );
 }

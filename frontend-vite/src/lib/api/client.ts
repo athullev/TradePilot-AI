@@ -16,6 +16,28 @@ export interface RequestOptions {
   config?: Partial<ApiConfig>;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  body?: unknown;
+}
+
+const API_KEY_STORAGE = 'tradepilot.apiKey';
+
+/** Optional backend API key, kept in this browser session only (never bundled). */
+export function getSessionApiKey(): string | null {
+  try {
+    return globalThis.sessionStorage?.getItem(API_KEY_STORAGE) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionApiKey(value: string | null): void {
+  try {
+    if (value) globalThis.sessionStorage?.setItem(API_KEY_STORAGE, value);
+    else globalThis.sessionStorage?.removeItem(API_KEY_STORAGE);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 function detailMessage(body: unknown): string | null {
@@ -31,8 +53,9 @@ function detailMessage(body: unknown): string | null {
 }
 
 /**
- * Typed GET against the FastAPI backend, with a timeout and normalised
- * errors. The dashboard only reads: it never calls write endpoints.
+ * Typed request against the FastAPI backend, with a timeout and normalised
+ * errors. Reads use GET. Writes (watchlist, kill switch, settings) send
+ * the session API key when one has been entered in Settings.
  */
 export async function apiFetch<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
   const cfg: ApiConfig = { ...getRuntimeApiConfig(), ...options.config };
@@ -44,9 +67,15 @@ export async function apiFetch<T>(endpoint: string, options: RequestOptions = {}
 
   try {
     const url = `${cfg.baseUrl.replace(/\/$/, '')}${endpoint}`;
+    const method = options.method ?? 'GET';
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    const apiKey = method === 'GET' ? null : getSessionApiKey();
+    if (apiKey) headers['X-API-Key'] = apiKey;
     const response = await doFetch(url, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
+      method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
       signal: controller.signal,
     });
 

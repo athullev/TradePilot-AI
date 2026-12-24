@@ -24,6 +24,8 @@ import { AlertsPage } from './pages/AlertsPage';
 import { RiskManagementPage } from './pages/RiskManagementPage';
 import { PaperTradingPage } from './pages/PaperTradingPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TradeMonitorPage } from './pages/TradeMonitorPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 
 const SETTINGS_STORAGE_KEY = 'tradepilot_settings_v1';
 
@@ -137,6 +139,10 @@ export default function App() {
             onDeleteAlert={handleDeleteAlert}
           />
         );
+      case 'trade-monitor':
+        return <TradeMonitorPage />;
+      case 'analytics':
+        return <AnalyticsPage />;
       case 'risk':
         return <RiskManagementPage />;
       case 'paper-trading':

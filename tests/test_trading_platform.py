@@ -718,6 +718,14 @@ def test_api_risk_changes_need_key_in_demo_auto(api, monkeypatch):
     assert response.status_code == 403 and "TRADEPILOT_API_KEY" in response.json()["detail"]
 
 
+def test_api_account_summary(api):
+    summary = api.get("/account/summary").json()
+    assert summary["account"]["verification"]["verified_demo"] is True
+    assert summary["open_positions"] == 0
+    assert summary["execution_mode"]["effective"] == "SIGNAL_ONLY"
+    assert summary["daily_pnl"] is not None
+
+
 def test_api_positions_and_analytics(api):
     assert api.get("/positions").json()["positions"] == []
     assert api.get("/analytics").json()["trade_count"] == 0
