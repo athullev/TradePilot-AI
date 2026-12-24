@@ -9,8 +9,10 @@ Shared pytest safety configuration for TradePilot AI.
 
 2. Production database guard
    ``sqlite3.connect`` refuses the real ``data/tradepilot.db`` during
-   tests, and the run fails if that file changes between session start
-   and session finish.
+   tests, whether it is given as a plain path, bytes, a path object or
+   an SQLite ``file:`` URI. In-memory and temporary databases are
+   allowed. As a backstop, the run fails if that file changes between
+   session start and session finish.
 
 3. MT5 terminal guard
    MetaTrader 5 functions that connect to a terminal, log in or touch
@@ -19,8 +21,11 @@ Shared pytest safety configuration for TradePilot AI.
 """
 
 import hashlib
+import os
+import re
 import sqlite3
 from pathlib import Path
+from urllib.parse import parse_qs, unquote
 
 import pytest
 
@@ -38,21 +43,105 @@ _original_sqlite_connect = sqlite3.connect
 _production_fingerprint = None
 
 
-def _is_production_database(database) -> bool:
-    if not isinstance(database, (str, Path)):
-        return False
+_IN_MEMORY = object()
+_WINDOWS_DRIVE_URI_PATH = re.compile(r"^/[A-Za-z]:")
 
-    text = str(database)
 
-    if text == ":memory:" or text.startswith("file:"):
-        return False
+def _canonical_path(path) -> str:
+    """
+    Absolute, symlink-resolved, case-normalised path.
 
-    path = Path(text).resolve()
+    ``os.path.normcase`` makes the comparison case-insensitive and
+    slash-agnostic on Windows, matching how the filesystem behaves.
+    """
+    return os.path.normcase(os.path.realpath(os.path.abspath(path)))
 
-    return path == PRODUCTION_DATABASE_PATH or (
-        path.name == PRODUCTION_DATABASE_PATH.name
-        and path.parent.name == "data"
+
+_PRODUCTION_CANONICAL = _canonical_path(PRODUCTION_DATABASE_PATH)
+_PRODUCTION_NAME = os.path.normcase(PRODUCTION_DATABASE_PATH.name)
+_DATA_DIR_NAME = os.path.normcase("data")
+
+
+def _sqlite_uri_target(text: str):
+    """
+    Return the filesystem path an SQLite ``file:`` URI refers to,
+    or ``_IN_MEMORY`` for in-memory databases.
+
+    Handles ``file:path``, ``file:/path``, ``file:///C:/path``,
+    ``file://localhost/path``, percent-encoding, query strings
+    and fragments, following https://sqlite.org/uri.html.
+    """
+    rest = text[len("file:"):].split("#", 1)[0]
+    path_part, _, query = rest.partition("?")
+    params = parse_qs(query)
+
+    if (
+        "memory" in params.get("mode", [])
+        or "memdb" in params.get("vfs", [])
+    ):
+        return _IN_MEMORY
+
+    if path_part.startswith("//"):
+        authority_end = path_part.find("/", 2)
+        path_part = "" if authority_end == -1 else path_part[authority_end:]
+
+    path = unquote(path_part)
+
+    if _WINDOWS_DRIVE_URI_PATH.match(path):
+        path = path[1:]
+
+    if path in ("", ":memory:"):
+        return _IN_MEMORY
+
+    return path
+
+
+def _matches_production(path) -> bool:
+    try:
+        canonical = _canonical_path(path)
+    except (OSError, ValueError):
+        # Fail closed: refuse anything that cannot be resolved.
+        return True
+
+    if canonical == _PRODUCTION_CANONICAL:
+        return True
+
+    # Also refuse any other checkout's data/tradepilot.db
+    # (for example the main repository when running in a worktree).
+    return (
+        os.path.basename(canonical) == _PRODUCTION_NAME
+        and os.path.basename(os.path.dirname(canonical)) == _DATA_DIR_NAME
     )
+
+
+def _is_production_database(database) -> bool:
+    """
+    True if ``database`` (str, bytes or path-like, plain path or SQLite
+    ``file:`` URI) refers to the production database.
+    """
+    try:
+        text = os.fsdecode(os.fspath(database))
+    except TypeError:
+        # sqlite3.connect rejects these types itself.
+        return False
+
+    if text in ("", ":memory:"):
+        # Private temporary or in-memory database.
+        return False
+
+    candidates = [text]
+
+    if text[:5].lower() == "file:":
+        target = _sqlite_uri_target(text)
+
+        if target is _IN_MEMORY:
+            return False
+
+        # Check both readings: as a URI (uri=True) and as a literal
+        # filename (uri=False).
+        candidates.append(target)
+
+    return any(_matches_production(candidate) for candidate in candidates)
 
 
 def _guarded_sqlite_connect(database, *args, **kwargs):
