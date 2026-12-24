@@ -3,10 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TerminalShell } from './components/layout/TerminalShell';
-import { DEFAULT_API_CONFIG } from './lib/api/config';
+import { DEFAULT_API_CONFIG, normaliseDataMode, setRuntimeApiConfig } from './lib/api/config';
 import { MOCK_ALERTS } from './lib/api/mockData';
+import { summariseConnection } from './lib/api/mappers';
+import { useHealth, useStrategyAlerts } from './lib/api/useBackendData';
 import type {
   IndexSymbol,
   NavPageId,
@@ -40,7 +42,9 @@ function loadInitialSettings(): TerminalSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const stored = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    // Legacy "fastapi" mode from earlier builds means live.
+    return { ...stored, dataMode: normaliseDataMode(stored.dataMode) };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -50,7 +54,26 @@ export default function App() {
   const [activePage, setActivePage] = useState<NavPageId>('overview');
   const [settings, setSettings] = useState<TerminalSettings>(loadInitialSettings);
   const [chartSymbol, setChartSymbol] = useState<IndexSymbol>(settings.defaultSymbol);
-  const [alerts, setAlerts] = useState<TradingAlert[]>(MOCK_ALERTS);
+  // Apply settings before any child reads the API configuration.
+  setRuntimeApiConfig({ baseUrl: settings.apiBaseUrl, dataMode: settings.dataMode });
+  const mockMode = settings.dataMode === 'mock';
+
+  // Local alert rules live only in this browser. Mock mode starts with the
+  // simulated examples; live mode starts empty (nothing is invented).
+  const [alerts, setAlerts] = useState<TradingAlert[]>(() => (mockMode ? MOCK_ALERTS : []));
+
+  // Never carry simulated example rules into live mode (or vice versa).
+  const previousMode = useRef(mockMode);
+  useEffect(() => {
+    if (previousMode.current !== mockMode) {
+      previousMode.current = mockMode;
+      setAlerts(mockMode ? MOCK_ALERTS : []);
+    }
+  }, [mockMode]);
+
+  const health = useHealth();
+  const strategyAlerts = useStrategyAlerts();
+  const connection = summariseConnection(health.data, health.error, mockMode);
 
   useEffect(() => {
     try {
@@ -60,7 +83,9 @@ export default function App() {
     }
   }, [settings]);
 
-  const activeAlertsCount = alerts.filter((a) => a.active).length;
+  const activeAlertsCount = mockMode
+    ? alerts.filter((a) => a.active).length
+    : (strategyAlerts.data?.alerts ?? []).filter((a) => a.status === 'new').length;
 
   const handleAddAlert = (alert: TradingAlert) => {
     setAlerts((prev) => [alert, ...prev]);
@@ -134,6 +159,7 @@ export default function App() {
       accountLabel={settings.accountLabel}
       activeAlertsCount={activeAlertsCount}
       dataMode={settings.dataMode}
+      connection={connection}
     >
       {renderPage()}
     </TerminalShell>

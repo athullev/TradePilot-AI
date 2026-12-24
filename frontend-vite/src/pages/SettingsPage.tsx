@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { FASTAPI_ENDPOINTS } from '../lib/api/config';
+import { ENDPOINTS, normaliseDataMode } from '../lib/api/config';
+import { SYMBOL_MAP } from '../lib/api/symbols';
 import type { ChartTimeframe, IndexSymbol, TerminalSettings } from '../types/trading';
 import { SectionHeader } from '../components/ui/Primitives';
 
@@ -27,9 +28,9 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
   return (
     <div className="space-y-6">
       <SectionHeader
-        meta="Workspace Configuration · FastAPI Ready"
+        meta="Workspace Configuration · Stored in this browser only"
         title="Settings"
-        subtitle="Configure default index preferences and prepare the FastAPI backend integration URL."
+        subtitle="Choose the data source, the FastAPI backend URL and your default chart preferences."
       />
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-5 xl:grid-cols-3">
@@ -37,7 +38,8 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
           <div>
             <h2 className="text-sm font-semibold text-[#F1EFEA]">Backend API Adapter</h2>
             <p className="mt-0.5 text-xs text-[#847F75]">
-              Keep Mock Mode enabled until your FastAPI service is running and CORS-configured.
+              Live mode reads real data from the TradePilot FastAPI backend (MT5 quotes are read-only).
+              Mock mode shows labelled simulated data only and makes no backend requests.
             </p>
           </div>
 
@@ -52,13 +54,13 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
                 onChange={(e) =>
                   setDraft((prev) => ({
                     ...prev,
-                    dataMode: e.target.value as 'mock' | 'fastapi',
+                    dataMode: normaliseDataMode(e.target.value),
                   }))
                 }
                 className="w-full rounded-lg border border-[#292723] bg-[#11110F] px-3 py-2 text-sm text-[#F1EFEA] focus:border-[#C9A65C] focus:outline-none"
               >
-                <option value="mock">Mock Prototype Data (Default)</option>
-                <option value="fastapi">FastAPI Backend Endpoint (Future)</option>
+                <option value="live">Live: FastAPI backend (default)</option>
+                <option value="mock">Mock: simulated prototype data</option>
               </select>
             </div>
 
@@ -127,8 +129,8 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
                 }
                 className="w-full rounded-lg border border-[#292723] bg-[#11110F] px-3 py-2 text-sm text-[#F1EFEA] focus:border-[#C9A65C] focus:outline-none"
               >
-                <option value="NAS100">NAS100</option>
-                <option value="US30">US30</option>
+                <option value="NAS100">NAS100 ({SYMBOL_MAP.NAS100.brokerSymbol})</option>
+                <option value="US30">US30 ({SYMBOL_MAP.US30.brokerSymbol})</option>
               </select>
             </div>
 
@@ -181,23 +183,25 @@ export function SettingsPage({ settings, onSave, onResetDefaults }: SettingsPage
           </div>
         </div>
 
-        {/* FastAPI Contract Reference */}
+        {/* Backend endpoint reference */}
         <aside className="surface-panel rounded-xl p-5 space-y-3 h-fit">
-          <h3 className="text-sm font-semibold text-[#F1EFEA]">Expected FastAPI Routes</h3>
+          <h3 className="text-sm font-semibold text-[#F1EFEA]">Backend Endpoints Used</h3>
           <p className="text-xs text-[#847F75]">
-            Typed service calls in <span className="font-mono text-[#D8D3C8]">src/lib/api/</span> map to these endpoints:
+            Read-only calls made in live mode by <span className="font-mono text-[#D8D3C8]">src/lib/api/</span>:
           </p>
           <ul className="space-y-2 border-t border-[#22211E] pt-3 font-mono text-[11px] text-[#B5B0A6]">
-            <li>GET {FASTAPI_ENDPOINTS.health}</li>
-            <li>GET /api/v1/overview?timeframe=30D</li>
-            <li>GET {FASTAPI_ENDPOINTS.quotes}</li>
-            <li>GET /api/v1/market/candles</li>
-            <li>GET {FASTAPI_ENDPOINTS.strategies}</li>
-            <li>GET /api/v1/orderflow</li>
-            <li>GET {FASTAPI_ENDPOINTS.alerts}</li>
-            <li>GET {FASTAPI_ENDPOINTS.riskProfile}</li>
-            <li>GET {FASTAPI_ENDPOINTS.paperPositions}</li>
+            <li>GET {ENDPOINTS.health}</li>
+            <li>GET {ENDPOINTS.mt5Status}</li>
+            <li>GET /alerts</li>
+            <li>GET {ENDPOINTS.strategyCatalog}</li>
+            <li>GET /market-data/quote-bars/&#123;symbol&#125;</li>
+            <li>GET /market-profile/tpo/&#123;symbol&#125;</li>
+            <li>GET /order-flow/summary/&#123;symbol&#125;</li>
           </ul>
+          <div className="border-t border-[#22211E] pt-3 space-y-1.5 text-[11px] text-[#847F75]">
+            <p className="font-medium text-[#B5B0A6]">No backend support (shown as unavailable or simulated):</p>
+            <p>Account performance &amp; equity, CFD order flow / CVD / footprint, strategy performance, paper-trading server, risk profile storage.</p>
+          </div>
         </aside>
       </form>
     </div>

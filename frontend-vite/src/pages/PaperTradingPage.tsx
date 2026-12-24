@@ -15,11 +15,14 @@ import {
   formatPrice,
   validatePaperOrder,
 } from '../utils/tradingMath';
-import { SectionHeader } from '../components/ui/Primitives';
+import { DataBadge, SectionHeader } from '../components/ui/Primitives';
+import { getRuntimeApiConfig } from '../lib/api/config';
 
 export function PaperTradingPage() {
-  const [positions, setPositions] = useState<PaperPosition[]>(MOCK_PAPER_POSITIONS);
-  const [history, setHistory] = useState<PaperOrderHistoryItem[]>(MOCK_PAPER_HISTORY);
+  const mockMode = getRuntimeApiConfig().dataMode === 'mock';
+  // Sample positions appear only in mock mode; live mode starts empty.
+  const [positions, setPositions] = useState<PaperPosition[]>(() => (mockMode ? MOCK_PAPER_POSITIONS : []));
+  const [history, setHistory] = useState<PaperOrderHistoryItem[]>(() => (mockMode ? MOCK_PAPER_HISTORY : []));
 
   const [symbol, setSymbol] = useState<ContractSpecId>('MNQ');
   const [side, setSide] = useState<'LONG' | 'SHORT'>('LONG');
@@ -114,7 +117,15 @@ export function PaperTradingPage() {
         meta="Paper Simulation Only · No Real-Money Execution"
         title="Paper Trading"
         subtitle="Test NASDAQ and US30 entries locally using simulated balances and mock mark prices."
+        action={<DataBadge kind="simulated" label="Simulation only" />}
       />
+
+      <div className="rounded-xl border border-[#3A3630] bg-[#151412] px-4 py-3 text-xs leading-relaxed text-[#B5B0A6]">
+        <span className="font-semibold text-[#F1EFEA]">Virtual paper trading in this browser only.</span>{' '}
+        Orders use virtual capital, are kept in this page's memory, and are never sent to MT5 or any broker.
+        TradePilot cannot place real orders. Mark prices are static futures reference values, not live
+        prices: live MT5 quotes are CFD prices and are deliberately not used as futures prices.
+      </div>
 
       {/* Account Summary Strip */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">

@@ -227,3 +227,25 @@ both apply, the closer level wins; an exact tie counts as neither.
   be missed.
 - Marked ranges assume price passed through the rows in between.
 - Quotes are only those the poller stored while it was running.
+
+## Phase 4: dashboard support
+
+### `TRADEPILOT_CORS_ORIGINS`
+
+Comma-separated browser origins allowed to call the API. Unset or empty uses
+the defaults (`http://localhost:3000`, `http://127.0.0.1:3000`,
+`http://localhost:3001`, `http://127.0.0.1:3001`). `*` is refused because
+credentials are allowed; every origin must start with `http://` or `https://`.
+
+```powershell
+$env:TRADEPILOT_CORS_ORIGINS = "http://localhost:3000,http://localhost:5173"
+```
+
+### New read-only endpoints
+
+| Endpoint | Returns |
+|---|---|
+| `GET /strategy/catalog` | The three engine strategies: rules, required data, per-instrument availability. `performance` is always `null`: no backtest or live performance exists |
+| `GET /market-data/quote-bars/{broker_symbol}?timeframe=1m\|5m\|15m\|1H\|4H&limit=1..500` | Open/high/low/close of the bid/ask midpoint from stored genuine MT5 quotes for that broker symbol only. Bars align to UTC; empty periods are omitted. `sample_count` is the number of stored quote samples, not volume |
+
+Neither endpoint writes to the database or needs the API key.

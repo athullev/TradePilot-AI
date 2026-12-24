@@ -4,10 +4,18 @@ import { MOCK_MARKET_QUOTES } from '../lib/api/mockData';
 import type { IndexSymbol, MarketQuote, NavPageId } from '../types/trading';
 import { formatPrice, formatSignedNumber } from '../utils/tradingMath';
 import {
+  DataBadge,
+  DataNotice,
+  DataStatePanel,
   MiniSparkline,
   SectionHeader,
   SegmentedControl,
 } from '../components/ui/Primitives';
+import { getRuntimeApiConfig } from '../lib/api/config';
+import { formatAge, formatQuotePrice } from '../lib/api/mappers';
+import { SYMBOL_MAP } from '../lib/api/symbols';
+import { useLiveQuotes } from '../lib/api/useBackendData';
+import { NOT_FROM_QUOTES, QuoteFreshnessBadge } from '../components/live/LiveQuoteBits';
 
 interface MarketWatchPageProps {
   onSelectChartSymbol: (symbol: IndexSymbol) => void;
@@ -23,7 +31,7 @@ const FILTER_OPTIONS: { value: CategoryFilter; label: string }[] = [
   { value: 'Cross-Asset', label: 'Cross-Asset' },
 ];
 
-export function MarketWatchPage({ onSelectChartSymbol, onNavigate }: MarketWatchPageProps) {
+function MockMarketWatch({ onSelectChartSymbol, onNavigate }: MarketWatchPageProps) {
   const [category, setCategory] = useState<CategoryFilter>('All');
   const [query, setQuery] = useState('');
   const [selectedSymbol, setSelectedSymbol] = useState<string>('NAS100');
@@ -284,6 +292,192 @@ export function MarketWatchPage({ onSelectChartSymbol, onNavigate }: MarketWatch
           </aside>
         )}
       </div>
+    </div>
+  );
+}
+
+export function MarketWatchPage(props: MarketWatchPageProps) {
+  return getRuntimeApiConfig().dataMode === 'mock' ? <MockMarketWatch {...props} /> : <LiveMarketWatch {...props} />;
+}
+
+function LiveMarketWatch({ onSelectChartSymbol, onNavigate }: MarketWatchPageProps) {
+  const { quotes, status, loading, error, refresh } = useLiveQuotes();
+  const [selected, setSelected] = useState<IndexSymbol>('NAS100');
+  const active = quotes.find((q) => q.symbol === selected) ?? quotes[0];
+
+  const openChart = (symbol: IndexSymbol) => {
+    onSelectChartSymbol(symbol);
+    onNavigate('charts');
+  };
+
+  return (
+    <div className="space-y-6">
+      <SectionHeader
+        meta="Live MT5 Quotes · Read-only broker feed"
+        title="Market Watch"
+        subtitle="Bid/ask quotes for the NAS100 (USTEC) and US30 CFDs, polled from your MT5 terminal by the backend."
+        action={<DataBadge kind="live" label="MT5 bid/ask" />}
+      />
+
+      {error && status.data === null ? (
+        <DataStatePanel kind="error" message={error} onRetry={refresh} />
+      ) : loading ? (
+        <DataStatePanel kind="loading" message="Fetching MT5 status from the backend." />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+          <div className="surface-panel rounded-xl overflow-hidden xl:col-span-2">
+            {error && (
+              <div className="border-b border-[#22211E] px-5 py-2 text-xs text-[#F0B35A]" role="alert">
+                Refresh failed: {error}. Showing the last values received.
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#22211E] bg-[#11110F] text-[#7F7A70]">
+                    <th className="py-3 pl-5 pr-3 font-medium">Instrument</th>
+                    <th className="py-3 px-3 text-right font-medium">Bid</th>
+                    <th className="py-3 px-3 text-right font-medium">Ask</th>
+                    <th className="hidden py-3 px-3 text-right font-medium sm:table-cell">Spread</th>
+                    <th className="hidden py-3 px-3 text-right font-medium md:table-cell">Last tick</th>
+                    <th className="py-3 px-3 text-center font-medium">Status</th>
+                    <th className="py-3 pl-3 pr-5 text-right font-medium">Chart</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1F1E1B]">
+                  {quotes.map((q) => {
+                    const isSel = active?.symbol === q.symbol;
+                    return (
+                      <tr
+                        key={q.symbol}
+                        onClick={() => setSelected(q.symbol)}
+                        className={`cursor-pointer transition-colors ${isSel ? 'bg-[#1D1B17]' : 'hover:bg-[#171614]'}`}
+                      >
+                        <td className="py-3.5 pl-5 pr-3">
+                          <p className="font-semibold text-[#F1EFEA]">{q.symbol}</p>
+                          <p className="mt-0.5 text-[11px] text-[#7E796F]">{SYMBOL_MAP[q.symbol].label}</p>
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#F1EFEA]">
+                          {formatQuotePrice(q.bid, q.digits)}
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono tabular-nums text-[#F1EFEA]">
+                          {formatQuotePrice(q.ask, q.digits)}
+                        </td>
+                        <td className="hidden py-3.5 px-3 text-right font-mono tabular-nums text-[#B5B0A6] sm:table-cell">
+                          {formatQuotePrice(q.spread, q.digits)}
+                        </td>
+                        <td className="hidden py-3.5 px-3 text-right font-mono tabular-nums text-[#B5B0A6] md:table-cell">
+                          {formatAge(q.ageSeconds)}
+                        </td>
+                        <td className="py-3.5 px-3 text-center">
+                          <QuoteFreshnessBadge quote={q} />
+                        </td>
+                        <td className="py-3.5 pl-3 pr-5 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openChart(q.symbol);
+                            }}
+                            aria-label={`Open ${q.symbol} chart`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#2A2823] bg-[#171714] text-[#C9A65C] hover:border-[#4A4332] hover:bg-[#211E17] cursor-pointer"
+                          >
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="border-t border-[#22211E] p-4">
+              <DataNotice>{NOT_FROM_QUOTES}</DataNotice>
+            </div>
+          </div>
+
+          {active && (
+            <aside className="surface-panel rounded-xl p-5 flex flex-col justify-between gap-5">
+              <div>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-[#C9A65C]">CFD · MT5 {active.brokerSymbol}</p>
+                    <h2 className="mt-1 text-xl font-semibold text-[#F1EFEA]">{active.symbol}</h2>
+                    <p className="text-xs text-[#8F8A80]">{SYMBOL_MAP[active.symbol].label}</p>
+                  </div>
+                  <QuoteFreshnessBadge quote={active} />
+                </div>
+
+                <div className="mt-5 flex items-baseline gap-3">
+                  <span className="font-mono text-3xl font-semibold tabular-nums text-[#F1EFEA]">
+                    {formatQuotePrice(active.mid, active.digits === null ? null : active.digits + 1)}
+                  </span>
+                  <span className="text-xs text-[#847F75]">bid/ask midpoint</span>
+                </div>
+
+                <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-[#22211E] pt-4 text-xs">
+                  <div>
+                    <dt className="text-[#78736A]">Bid</dt>
+                    <dd className="mt-0.5 font-mono tabular-nums text-[#ECE8DF]">{formatQuotePrice(active.bid, active.digits)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Ask</dt>
+                    <dd className="mt-0.5 font-mono tabular-nums text-[#ECE8DF]">{formatQuotePrice(active.ask, active.digits)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Spread</dt>
+                    <dd className="mt-0.5 font-mono tabular-nums text-[#ECE8DF]">{formatQuotePrice(active.spread, active.digits)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Broker tick time (UTC)</dt>
+                    <dd className="mt-0.5 font-mono tabular-nums text-[#ECE8DF]">
+                      {active.lastTickTime ? active.lastTickTime.replace('T', ' ').slice(0, 19) : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Tick size</dt>
+                    <dd className="mt-0.5 font-mono tabular-nums text-[#ECE8DF]">
+                      {active.spec?.status === 'known' ? active.spec.tick_size : 'Unknown'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Broker trade mode</dt>
+                    <dd className="mt-0.5 text-[#ECE8DF]">{active.spec?.trade_mode_name ?? 'Unknown'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Session volume</dt>
+                    <dd className="mt-0.5"><DataBadge kind="unavailable" label="Not in quote feed" /></dd>
+                  </div>
+                  <div>
+                    <dt className="text-[#78736A]">Poller</dt>
+                    <dd className="mt-0.5 text-[#ECE8DF]">{active.pollerStatus ?? '—'}</dd>
+                  </div>
+                </dl>
+                {active.spec?.status === 'unknown' && (
+                  <p className="mt-3 text-[11px] text-[#847F75]">Broker specification unknown: {active.spec.reason}</p>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => openChart(active.symbol)}
+                  className="w-full rounded-lg bg-[#E2C27E] px-4 py-2 text-xs font-semibold text-[#11100C] hover:bg-[#ECD195] transition-colors cursor-pointer"
+                >
+                  Open Quote Chart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('order-flow')}
+                  className="w-full rounded-lg border border-[#2C2A24] bg-[#191815] px-4 py-2 text-xs font-medium text-[#D8D3C8] hover:border-[#3E3A30] cursor-pointer"
+                >
+                  Time-at-Price Profile
+                </button>
+              </div>
+            </aside>
+          )}
+        </div>
+      )}
     </div>
   );
 }

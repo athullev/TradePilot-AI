@@ -13,6 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import type { NavPageId } from '../../types/trading';
+import type { DataMode } from '../../lib/api/config';
+import type { ConnectionSummary } from '../../lib/api/mappers';
+import { MockDataBanner } from '../ui/Primitives';
 
 interface NavItem {
   id: NavPageId;
@@ -33,6 +36,15 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'settings', label: 'Settings', section: 'Execution', icon: Settings },
 ];
 
+const CONNECTION_DOT: Record<ConnectionSummary['state'], string> = {
+  mock: 'bg-[#8F8A80]',
+  loading: 'bg-[#8F8A80]',
+  backend_unreachable: 'bg-[#F27979]',
+  mt5_disconnected: 'bg-[#F27979]',
+  stale: 'bg-[#F0B35A]',
+  live: 'bg-[#4ADEA8]',
+};
+
 const SECTIONS: NavItem['section'][] = ['Workspace', 'Intelligence', 'Execution'];
 
 interface TerminalShellProps {
@@ -40,7 +52,8 @@ interface TerminalShellProps {
   onNavigate: (page: NavPageId) => void;
   accountLabel: string;
   activeAlertsCount: number;
-  dataMode: 'mock' | 'fastapi';
+  dataMode: DataMode;
+  connection: ConnectionSummary;
   children: ReactNode;
 }
 
@@ -73,6 +86,7 @@ export function TerminalShell({
   accountLabel,
   activeAlertsCount,
   dataMode,
+  connection,
   children,
 }: TerminalShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -149,14 +163,15 @@ export function TerminalShell({
 
         <div className="border-t border-[#22211E] p-3.5 space-y-2">
           <div className="rounded-lg border border-[#252420] bg-[#151512] px-3 py-2.5">
-            <p className="text-[11px] font-medium text-[#C9A65C]">
-              {dataMode === 'mock' ? 'Simulated Mode' : 'FastAPI Configured'}
+            <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#C9A65C]">
+              <span className={`h-1.5 w-1.5 rounded-full ${CONNECTION_DOT[connection.state]}`} aria-hidden="true" />
+              {dataMode === 'mock' ? 'Mock mode · simulated data' : connection.label}
             </p>
             <p className="mt-0.5 truncate font-mono text-xs text-[#D8D3C8]">
               {accountLabel}
             </p>
             <p className="mt-1 text-[11px] text-[#7A756B]">
-              No real-money execution
+              Read-only MT5 · No real-money execution
             </p>
           </div>
         </div>
@@ -185,7 +200,7 @@ export function TerminalShell({
             </div>
             {renderNavLinks()}
             <div className="border-t border-[#22211E] p-3.5 text-xs text-[#847F75]">
-              Simulated prototype · Paper orders only
+              {dataMode === 'mock' ? 'Mock mode · simulated data' : connection.label} · Paper orders are virtual only
             </div>
           </aside>
         </div>
@@ -214,9 +229,12 @@ export function TerminalShell({
           </div>
 
           <div className="hidden md:flex items-center gap-3 text-xs text-[#8F8A80] whitespace-nowrap shrink-0">
-            <span>Mock Data</span>
+            <span className="flex items-center gap-1.5" title={connection.detail}>
+              <span className={`h-1.5 w-1.5 rounded-full ${CONNECTION_DOT[connection.state]}`} aria-hidden="true" />
+              {connection.label}
+            </span>
             <span aria-hidden="true" className="text-[#45423C]">·</span>
-            <span>NASDAQ &amp; US30</span>
+            <span>NAS100 (USTEC) &amp; US30 CFDs</span>
             <span aria-hidden="true" className="text-[#45423C]">·</span>
             <span className="font-mono tabular-nums text-[#C9A65C]">{accountLabel}</span>
           </div>
@@ -231,6 +249,10 @@ export function TerminalShell({
             </button>
           </div>
         </header>
+
+        {dataMode === 'mock' && (
+          <MockDataBanner text="Mock mode · Simulated prototype data · Not live market prices · Switch to Live in Settings" />
+        )}
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 pb-20 lg:pb-10">
           <div className="mx-auto w-full max-w-[1360px]">{children}</div>

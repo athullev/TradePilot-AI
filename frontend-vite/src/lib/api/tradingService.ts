@@ -1,5 +1,14 @@
-import { apiFetch } from './client';
-import { DEFAULT_API_CONFIG, FASTAPI_ENDPOINTS } from './config';
+import { apiFetch, type RequestOptions } from './client';
+import { ENDPOINTS } from './config';
+import type {
+  AlertsResponse,
+  HealthResponse,
+  Mt5StatusResponse,
+  OrderFlowSummaryResponse,
+  QuoteBarsResponse,
+  StrategyCatalogResponse,
+  TpoResponse,
+} from './backendTypes';
 import {
   MOCK_ALERTS,
   MOCK_CONSISTENCY_DAYS,
@@ -12,118 +21,73 @@ import {
   MOCK_STRATEGIES,
   generateMockCandles,
 } from './mockData';
-import type {
-  ChartTimeframe,
-  ConsistencyDay,
-  ExecutionRecord,
-  FootprintLevel,
-  IndexSymbol,
-  MarketQuote,
-  OhlcCandle,
-  OrderFlowTapeEvent,
-  OverviewMetrics,
-  RiskConfig,
-  StrategyItem,
-  TimeframeKey,
-  TradingAlert,
-} from '../../types/trading';
+import { brokerSymbolFor, SYMBOL_MAP } from './symbols';
+import type { ChartTimeframe, IndexSymbol, TimeframeKey } from '../../types/trading';
 
-export interface OverviewPayload {
-  metrics: OverviewMetrics;
-  consistency: ConsistencyDay[];
-  recentExecutions: ExecutionRecord[];
-  quotes: MarketQuote[];
-  dataSource: 'mock' | 'fastapi';
-}
-
-export interface OrderFlowPayload {
-  footprint: FootprintLevel[];
-  tape: OrderFlowTapeEvent[];
-  cumulativeDelta: { time: string; delta: number; price: number }[];
-  dataSource: 'mock' | 'fastapi';
-}
-
-function isFastApiMode(mode?: 'mock' | 'fastapi') {
-  return (mode ?? DEFAULT_API_CONFIG.dataMode) === 'fastapi';
-}
+export type TpoSegment = 'new_york_rth' | 'analytical_day';
 
 /**
- * Clean service boundary between React UI components and the future FastAPI backend.
- * Currently returns deterministic mock fixtures; no real network calls are issued in mock mode.
+ * Live FastAPI service. Every method calls a real, read-only endpoint
+ * (see ENDPOINTS). Features without backend support are not here: the
+ * UI shows them as unavailable instead of faking data.
  */
-export const tradingService = {
-  async getOverview(timeframe: TimeframeKey, mode?: 'mock' | 'fastapi'): Promise<OverviewPayload> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<OverviewPayload>(FASTAPI_ENDPOINTS.overview(timeframe));
-    }
+export const liveService = {
+  getHealth(options?: RequestOptions) {
+    return apiFetch<HealthResponse>(ENDPOINTS.health, options);
+  },
+
+  getMt5Status(options?: RequestOptions) {
+    return apiFetch<Mt5StatusResponse>(ENDPOINTS.mt5Status, options);
+  },
+
+  getAlerts(limit = 100, options?: RequestOptions) {
+    return apiFetch<AlertsResponse>(ENDPOINTS.alerts(limit), options);
+  },
+
+  getStrategyCatalog(options?: RequestOptions) {
+    return apiFetch<StrategyCatalogResponse>(ENDPOINTS.strategyCatalog, options);
+  },
+
+  getQuoteBars(symbol: IndexSymbol, timeframe: ChartTimeframe, limit = 200, options?: RequestOptions) {
+    return apiFetch<QuoteBarsResponse>(
+      ENDPOINTS.quoteBars(brokerSymbolFor(symbol), timeframe, limit),
+      options,
+    );
+  },
+
+  getTpoProfile(symbol: IndexSymbol, segment: TpoSegment, sessionDate?: string, options?: RequestOptions) {
+    return apiFetch<TpoResponse>(
+      ENDPOINTS.tpo(brokerSymbolFor(symbol), segment, sessionDate),
+      options,
+    );
+  },
+
+  getOrderFlowSummary(symbol: IndexSymbol, options?: RequestOptions) {
+    return apiFetch<OrderFlowSummaryResponse>(
+      ENDPOINTS.orderFlowSummary(SYMBOL_MAP[symbol].canonicalSymbol),
+      options,
+    );
+  },
+};
+
+/**
+ * Simulated fixtures, used ONLY in explicitly labelled mock mode
+ * (VITE_DATA_MODE=mock or the Settings page). Never shown as live data.
+ */
+export const mockService = {
+  overview(timeframe: TimeframeKey) {
     return {
       metrics: MOCK_OVERVIEW_BY_TIMEFRAME[timeframe],
       consistency: MOCK_CONSISTENCY_DAYS,
       recentExecutions: MOCK_RECENT_EXECUTIONS,
       quotes: MOCK_MARKET_QUOTES,
-      dataSource: 'mock',
     };
   },
-
-  async getQuotes(mode?: 'mock' | 'fastapi'): Promise<MarketQuote[]> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<MarketQuote[]>(FASTAPI_ENDPOINTS.quotes);
-    }
-    return MOCK_MARKET_QUOTES;
-  },
-
-  async getCandles(
-    symbol: IndexSymbol,
-    timeframe: ChartTimeframe,
-    mode?: 'mock' | 'fastapi',
-  ): Promise<OhlcCandle[]> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<OhlcCandle[]>(FASTAPI_ENDPOINTS.candles(symbol, timeframe));
-    }
-    return generateMockCandles(symbol, timeframe);
-  },
-
-  async getStrategies(mode?: 'mock' | 'fastapi'): Promise<StrategyItem[]> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<StrategyItem[]>(FASTAPI_ENDPOINTS.strategies);
-    }
-    return MOCK_STRATEGIES;
-  },
-
-  async getOrderFlow(symbol: IndexSymbol, mode?: 'mock' | 'fastapi'): Promise<OrderFlowPayload> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<OrderFlowPayload>(FASTAPI_ENDPOINTS.orderFlow(symbol));
-    }
-    const base = symbol === 'NAS100' ? 21310 : 43955;
-    const step = symbol === 'NAS100' ? 14 : -9;
-    const deltas = symbol === 'NAS100'
-      ? [-420, -180, 620, 1240, 1890, 1520, 2680, 3410, 4120, 4820]
-      : [180, 90, -240, -610, -480, -820, -950, -1080, -1160, -1240];
-    const times = ['09:30', '09:45', '10:00', '10:15', '10:30', '10:45', '11:00', '11:30', '12:00', '12:30'];
-
-    return {
-      footprint: MOCK_FOOTPRINT_BY_SYMBOL[symbol],
-      tape: MOCK_ORDER_FLOW_TAPE,
-      cumulativeDelta: times.map((time, i) => ({
-        time,
-        delta: deltas[i],
-        price: Number((base + i * step + (i % 2 === 0 ? 4 : -3)).toFixed(symbol === 'NAS100' ? 1 : 0)),
-      })),
-      dataSource: 'mock',
-    };
-  },
-
-  async getAlerts(mode?: 'mock' | 'fastapi'): Promise<TradingAlert[]> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<TradingAlert[]>(FASTAPI_ENDPOINTS.alerts);
-    }
-    return MOCK_ALERTS;
-  },
-
-  async getRiskConfig(mode?: 'mock' | 'fastapi'): Promise<RiskConfig> {
-    if (isFastApiMode(mode)) {
-      return apiFetch<RiskConfig>(FASTAPI_ENDPOINTS.riskProfile);
-    }
-    return MOCK_RISK_CONFIG;
-  },
+  quotes: () => MOCK_MARKET_QUOTES,
+  candles: (symbol: IndexSymbol, timeframe: ChartTimeframe) => generateMockCandles(symbol, timeframe),
+  strategies: () => MOCK_STRATEGIES,
+  footprint: (symbol: IndexSymbol) => MOCK_FOOTPRINT_BY_SYMBOL[symbol],
+  tape: () => MOCK_ORDER_FLOW_TAPE,
+  alerts: () => MOCK_ALERTS,
+  riskConfig: () => MOCK_RISK_CONFIG,
 };

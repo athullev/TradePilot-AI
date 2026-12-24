@@ -12,9 +12,11 @@ import {
 import { Check, Pause, Play } from 'lucide-react';
 import { MOCK_STRATEGIES } from '../lib/api/mockData';
 import type { StrategyItem } from '../types/trading';
-import { SectionHeader } from '../components/ui/Primitives';
+import { DataBadge, DataNotice, DataStatePanel, SectionHeader } from '../components/ui/Primitives';
+import { getRuntimeApiConfig } from '../lib/api/config';
+import { useStrategyCatalog } from '../lib/api/useBackendData';
 
-export function StrategyCentrePage() {
+function MockStrategyCentre() {
   const [strategies, setStrategies] = useState<StrategyItem[]>(MOCK_STRATEGIES);
   const [selectedId, setSelectedId] = useState<string>(MOCK_STRATEGIES[0].id);
 
@@ -194,6 +196,119 @@ export function StrategyCentrePage() {
           </div>
         </aside>
       </div>
+    </div>
+  );
+}
+
+export function StrategyCentrePage() {
+  return getRuntimeApiConfig().dataMode === 'mock' ? <MockStrategyCentre /> : <LiveStrategyCentre />;
+}
+
+const INSTRUMENT_LABELS: Record<string, string> = {
+  NASDAQ_CFD: 'NAS100 CFD (USTEC)',
+  US30_CFD: 'US30 CFD',
+  NQ: 'NQ futures',
+  YM: 'YM futures',
+};
+
+function LiveStrategyCentre() {
+  const { data, error, loading, refresh } = useStrategyCatalog();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const strategies = data?.strategies ?? [];
+  const selected = strategies.find((s) => s.id === selectedId) ?? strategies[0];
+
+  return (
+    <div className="space-y-6">
+      <SectionHeader
+        meta="Strategy rules from the backend engine · No performance data"
+        title="Strategy Centre"
+        subtitle="The setups TradePilot evaluates, what each one needs, and where it can run today."
+      />
+
+      {error && !data ? (
+        <DataStatePanel kind="error" message={error} onRetry={refresh} />
+      ) : loading && !data ? (
+        <DataStatePanel kind="loading" message="Loading the strategy catalog." />
+      ) : strategies.length === 0 ? (
+        <DataStatePanel kind="empty" title="No strategies returned" />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+          <div className="space-y-3 xl:col-span-2">
+            {strategies.map((strat) => {
+              const isSelected = strat.id === selected?.id;
+              const runnable = Object.values(strat.availability).some((a) => a.available);
+              return (
+                <article
+                  key={strat.id}
+                  className={`surface-panel rounded-xl p-5 transition-colors ${
+                    isSelected ? 'border-[#544A32] bg-[#191815]' : 'hover:border-[#34322D]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSelectedId(strat.id)}
+                    aria-pressed={isSelected}
+                    className="w-full text-left cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-[#E2C27E] rounded-md"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {runnable ? (
+                        <DataBadge kind="live" label="Can run" />
+                      ) : (
+                        <DataBadge kind="unavailable" label="Needs trade data" />
+                      )}
+                      <span className="text-[#B5B0A6]">{strat.required_data.join(' · ')}</span>
+                    </div>
+                    <h2 className="mt-1.5 text-base font-semibold text-[#F1EFEA]">{strat.name}</h2>
+                    <p className="mt-1 text-xs text-[#9A958B]">{strat.description}</p>
+                  </button>
+                </article>
+              );
+            })}
+            {data?.note && <DataNotice>{data.note}</DataNotice>}
+          </div>
+
+          {selected && (
+            <aside className="surface-panel rounded-xl p-5 space-y-5 h-fit">
+              <div>
+                <p className="text-xs text-[#C9A65C]">Selected strategy</p>
+                <h2 className="mt-1 text-lg font-semibold text-[#F1EFEA]">{selected.name}</h2>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold text-[#D8D3C8]">Rules</h3>
+                <ul className="mt-2 space-y-1.5 text-xs text-[#B5B0A6]">
+                  {selected.rules.map((rule) => (
+                    <li key={rule} className="flex gap-2">
+                      <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C9A65C]" />
+                      <span>{rule}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold text-[#D8D3C8]">Availability</h3>
+                <dl className="mt-2 space-y-2 text-xs">
+                  {Object.entries(selected.availability).map(([instrument, availability]) => (
+                    <div key={instrument}>
+                      <dt className="flex items-center justify-between gap-2 text-[#B5B0A6]">
+                        <span>{INSTRUMENT_LABELS[instrument] ?? instrument}</span>
+                        <DataBadge kind={availability.available ? 'live' : 'unavailable'} label={availability.available ? 'Available' : 'Unavailable'} />
+                      </dt>
+                      {!availability.available && <dd className="mt-0.5 text-[11px] text-[#847F75]">{availability.reason}</dd>}
+                    </div>
+                  ))}
+                </dl>
+              </div>
+
+              <div className="rounded-lg border border-dashed border-[#2C2A24] bg-[#11110F] p-4">
+                <p className="text-xs font-medium text-[#D8D3C8]">No performance data</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-[#847F75]">{selected.performance_note}</p>
+              </div>
+            </aside>
+          )}
+        </div>
+      )}
     </div>
   );
 }

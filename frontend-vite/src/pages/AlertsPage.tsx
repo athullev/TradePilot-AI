@@ -2,7 +2,10 @@ import { useState, type FormEvent } from 'react';
 import { Bell, Plus, Trash2 } from 'lucide-react';
 import type { IndexSymbol, TradingAlert } from '../types/trading';
 import { formatPrice } from '../utils/tradingMath';
-import { SectionHeader } from '../components/ui/Primitives';
+import { DataBadge, DataNotice, DataStatePanel, SectionHeader } from '../components/ui/Primitives';
+import { getRuntimeApiConfig } from '../lib/api/config';
+import { toStrategyAlert } from '../lib/api/mappers';
+import { useStrategyAlerts } from '../lib/api/useBackendData';
 
 interface AlertsPageProps {
   alerts: TradingAlert[];
@@ -54,14 +57,28 @@ export function AlertsPage({
   };
 
   const activeCount = alerts.filter((a) => a.active).length;
+  const mockMode = getRuntimeApiConfig().dataMode === 'mock';
 
   return (
     <div className="space-y-6">
       <SectionHeader
-        meta="Simulated Alert Rules · Local Session State"
+        meta={mockMode ? 'Simulated Alert Rules · Local Session State' : 'Backend strategy alerts · Local rules stay in this browser'}
         title="Alerts"
-        subtitle="Configure price and order-flow alert thresholds ahead of FastAPI webhook integration."
+        subtitle={
+          mockMode
+            ? 'Configure price and order-flow alert thresholds ahead of FastAPI webhook integration.'
+            : 'Strategy alerts recorded by the TradePilot backend, plus personal alert rules saved only in this browser.'
+        }
       />
+
+      {!mockMode && <StrategyAlertsPanel />}
+
+      {!mockMode && (
+        <DataNotice>
+          Local alert rules below are saved in this browser only. They are not sent to the backend and nothing monitors
+          or triggers them yet. CVD and delta conditions cannot be evaluated for CFDs (no genuine trade data).
+        </DataNotice>
+      )}
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
         {/* Alert List */}
@@ -230,5 +247,70 @@ export function AlertsPage({
         </form>
       </div>
     </div>
+  );
+}
+
+function StrategyAlertsPanel() {
+  const { data, error, loading, refresh } = useStrategyAlerts();
+  const alerts = (data?.alerts ?? []).map(toStrategyAlert);
+
+  return (
+    <section className="surface-panel rounded-xl overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#22211E] px-5 py-4">
+        <div>
+          <h2 className="text-sm font-semibold text-[#F1EFEA]">Strategy Alerts</h2>
+          <p className="mt-0.5 text-xs text-[#847F75]">
+            Recorded by the backend when a strategy, its confirmations and risk checks all pass. Read-only here.
+          </p>
+        </div>
+        <DataBadge kind="live" label="Backend" />
+      </div>
+
+      <div className="p-5">
+        {error && !data ? (
+          <DataStatePanel kind="error" message={error} onRetry={refresh} compact />
+        ) : loading && !data ? (
+          <DataStatePanel kind="loading" compact />
+        ) : alerts.length === 0 ? (
+          <DataStatePanel
+            kind="empty"
+            title="No strategy alerts"
+            message="Strategies need genuine trade data, which MT5 CFD quotes do not provide, so alerts appear only when trades are supplied to the backend."
+            compact
+          />
+        ) : (
+          <div className="divide-y divide-[#1F1E1B]">
+            {alerts.map((alert) => (
+              <div key={alert.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-semibold text-[#F1EFEA]">{alert.strategy}</span>
+                    <span className="font-mono text-[#C9A65C]">{alert.symbol ?? alert.backendSymbol}</span>
+                    {alert.direction && (
+                      <span className={alert.direction === 'bullish' ? 'text-[#4ADEA8]' : 'text-[#F27979]'}>
+                        {alert.direction}
+                      </span>
+                    )}
+                    {alert.isTestAlert && <DataBadge kind="simulated" label="Test alert" />}
+                  </div>
+                  <p className="mt-1 truncate text-xs text-[#9A958B]">{alert.message || '—'}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-3 text-[11px] text-[#847F75]">
+                  {alert.score !== null && (
+                    <span title="Confirmation score: setup quality, not a probability of profit.">
+                      Confirmation {alert.score}
+                      {alert.setupQuality ? ` · ${alert.setupQuality}` : ''}
+                    </span>
+                  )}
+                  <span>{alert.acknowledged ? 'Acknowledged' : alert.status}</span>
+                  <span className="font-mono">{alert.createdAt.replace('T', ' ').slice(0, 16)} UTC</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {error && data && <p className="mt-3 text-xs text-[#F0B35A]" role="alert">Refresh failed: {error}</p>}
+      </div>
+    </section>
   );
 }

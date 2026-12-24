@@ -14,14 +14,26 @@ import {
 } from '../lib/api/mockData';
 import type { IndexSymbol } from '../types/trading';
 import { formatPrice, formatSignedNumber } from '../utils/tradingMath';
-import { SectionHeader, SegmentedControl } from '../components/ui/Primitives';
+import {
+  DataBadge,
+  DataNotice,
+  DataStatePanel,
+  SectionHeader,
+  SegmentedControl,
+} from '../components/ui/Primitives';
+import { getRuntimeApiConfig, REFRESH_MS } from '../lib/api/config';
+import { formatQuotePrice } from '../lib/api/mappers';
+import { SYMBOL_MAP } from '../lib/api/symbols';
+import { liveService, type TpoSegment } from '../lib/api/tradingService';
+import { useResource, useTpoProfile } from '../lib/api/useBackendData';
+import type { TpoResponse } from '../lib/api/backendTypes';
 
 const SYMBOL_OPTIONS: { value: IndexSymbol; label: string }[] = [
   { value: 'NAS100', label: 'NAS100' },
   { value: 'US30', label: 'US30' },
 ];
 
-export function OrderFlowPage() {
+function MockOrderFlow() {
   const [symbol, setSymbol] = useState<IndexSymbol>('NAS100');
   const [biasFilter, setBiasFilter] = useState<'All' | 'Bullish' | 'Bearish'>('All');
 
@@ -284,6 +296,198 @@ export function OrderFlowPage() {
           )}
         </div>
       </section>
+    </div>
+  );
+}
+
+export function OrderFlowPage() {
+  return getRuntimeApiConfig().dataMode === 'mock' ? <MockOrderFlow /> : <LiveOrderFlow />;
+}
+
+const SEGMENT_OPTIONS: { value: TpoSegment; label: string }[] = [
+  { value: 'new_york_rth', label: 'NY RTH' },
+  { value: 'analytical_day', label: 'Analytical day' },
+];
+
+const LOCATION_LABELS: Record<string, string> = {
+  inside_value_area: 'Inside value area',
+  above_value_area_within_buffer: 'Above VAH (within buffer)',
+  above_value_area_beyond_buffer: 'Above VAH (beyond buffer)',
+  below_value_area_within_buffer: 'Below VAL (within buffer)',
+  below_value_area_beyond_buffer: 'Below VAL (beyond buffer)',
+};
+
+function LiveOrderFlow() {
+  const [symbol, setSymbol] = useState<IndexSymbol>('NAS100');
+  const [segment, setSegment] = useState<TpoSegment>('new_york_rth');
+
+  const orderFlow = useResource(
+    `order-flow-summary:${symbol}`,
+    (signal) => liveService.getOrderFlowSummary(symbol, { signal }),
+    REFRESH_MS.tpo,
+  );
+  const tpo = useTpoProfile(symbol, segment);
+
+  return (
+    <div className="space-y-6">
+      <SectionHeader
+        meta="CFD order flow unavailable · Quote-derived Time-at-Price Profile"
+        title="Order Flow"
+        subtitle={`${SYMBOL_MAP[symbol].label}. MT5 supplies quotes only, so trade-based order flow is not shown.`}
+        action={<SegmentedControl options={SYMBOL_OPTIONS} value={symbol} onChange={setSymbol} ariaLabel="Order flow instrument" />}
+      />
+
+      <section className="surface-panel rounded-xl p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[#F1EFEA]">Footprint, CVD, delta &amp; order-flow tape</h2>
+            <p className="mt-0.5 text-xs text-[#847F75]">Requires genuine trade-level data: traded volume and aggressor side.</p>
+          </div>
+          <DataBadge kind="unavailable" label="Unavailable for CFDs" />
+        </div>
+        <DataNotice>
+          {orderFlow.data?.order_flow_note ??
+            'MT5 supplies CFD quotes (bid/ask) only. Order flow and CVD require genuine trade-level data, which is not available for this instrument.'}{' '}
+          TradePilot never derives volume or buyer/seller aggression from bid/ask quotes, so no footprint, CVD, absorption or big-order signals are shown.
+        </DataNotice>
+        {orderFlow.error && (
+          <p className="text-xs text-[#F0B35A]" role="alert">Could not confirm with the backend: {orderFlow.error}</p>
+        )}
+      </section>
+
+      <section className="surface-panel rounded-xl overflow-hidden">
+        <div className="flex flex-col gap-3 border-b border-[#22211E] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-[#F1EFEA]">Quote-derived Time-at-Price Profile</h2>
+              <DataBadge kind="quote-derived" />
+            </div>
+            <p className="mt-0.5 text-xs text-[#847F75]">
+              30-minute periods at each price row, from sampled broker bid/ask midpoints. Not a volume profile.
+            </p>
+          </div>
+          <SegmentedControl options={SEGMENT_OPTIONS} value={segment} onChange={setSegment} ariaLabel="Analytical session" />
+        </div>
+        <div className="p-5">
+          <TpoBody state={tpo} />
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function TpoBody({ state }: { state: ReturnType<typeof useTpoProfile> }) {
+  const data: TpoResponse | null = state.data;
+
+  if (state.error && !data) return <DataStatePanel kind="error" message={state.error} onRetry={state.refresh} />;
+  if (state.loading && !data) return <DataStatePanel kind="loading" message="Loading the time-at-price profile." />;
+  if (!data) return <DataStatePanel kind="empty" />;
+
+  const session = data.analytical_session;
+  const header = (
+    <div className="grid grid-cols-1 gap-2 text-[11px] text-[#8F8A80] md:grid-cols-2">
+      <p>
+        <span className="text-[#B5B0A6]">Analytical session:</span> {session.label} · {session.session_date}
+      </p>
+      <p>
+        <span className="text-[#B5B0A6]">Broker trading hours:</span> {data.broker_trading_availability.trading_hours}
+        {data.broker_trading_availability.trade_mode ? ` · trade mode ${data.broker_trading_availability.trade_mode}` : ''}
+      </p>
+    </div>
+  );
+
+  if (data.status === 'unavailable' || !data.profile) {
+    return (
+      <div className="space-y-4">
+        {header}
+        <DataStatePanel kind="unavailable" title="Profile unavailable" message={data.reason} onRetry={state.refresh} />
+      </div>
+    );
+  }
+
+  const profile = data.profile;
+  const digits = data.instrument_spec.digits;
+
+  if (profile.status === 'no_data') {
+    return (
+      <div className="space-y-4">
+        {header}
+        <DataStatePanel
+          kind="empty"
+          title="No stored quotes for this session"
+          message="The profile appears once the MT5 poller has stored quotes inside this session window."
+          onRetry={state.refresh}
+        />
+      </div>
+    );
+  }
+
+  const maxCount = Math.max(...profile.rows.map((r) => r.tpo_count), 1);
+
+  return (
+    <div className="space-y-5">
+      {header}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <Stat label="POC row" value={profile.poc ? `${formatQuotePrice(profile.poc.price_low, digits)}–${formatQuotePrice(profile.poc.price_high, digits)}` : '—'} />
+        <Stat label="VAH (70%)" value={formatQuotePrice(profile.value_area?.vah ?? null, digits)} />
+        <Stat label="VAL (70%)" value={formatQuotePrice(profile.value_area?.val ?? null, digits)} />
+        <Stat
+          label={profile.initial_balance?.complete === false ? 'Initial balance (partial)' : 'Initial balance'}
+          value={profile.initial_balance ? `${formatQuotePrice(profile.initial_balance.low, digits)}–${formatQuotePrice(profile.initial_balance.high, digits)}` : '—'}
+        />
+        <Stat label="Last midpoint" value={formatQuotePrice(profile.last_mid, digits === null ? null : digits + 1)}
+          note={profile.last_mid_location ? LOCATION_LABELS[profile.last_mid_location] ?? profile.last_mid_location : undefined} />
+      </div>
+
+      <div className="max-h-[480px] overflow-y-auto rounded-lg border border-[#22211E]">
+        <table className="w-full border-collapse text-left text-xs">
+          <thead className="sticky top-0 bg-[#11110F] text-[#7F7A70]">
+            <tr>
+              <th className="py-2 pl-4 pr-3 font-medium">Price row</th>
+              <th className="py-2 px-3 font-medium">Time at price</th>
+              <th className="py-2 px-3 text-right font-medium">TPOs</th>
+              <th className="hidden py-2 pl-3 pr-4 font-medium sm:table-cell">Periods</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#1A1917] font-mono tabular-nums">
+            {profile.rows.map((row) => (
+              <tr key={row.price_low} className={row.is_poc ? 'bg-[#221D12]' : row.in_value_area ? 'bg-[#151410]' : ''}>
+                <td className={`py-1.5 pl-4 pr-3 ${row.is_poc ? 'text-[#E2C27E]' : 'text-[#D8D3C8]'}`}>
+                  {formatQuotePrice(row.price_low, digits)}
+                </td>
+                <td className="py-1.5 px-3 w-1/2">
+                  <div className="h-2 rounded-sm bg-[#1F1E1B]">
+                    <div
+                      className={`h-2 rounded-sm ${row.is_poc ? 'bg-[#E2C27E]' : row.in_value_area ? 'bg-[#8C7646]' : 'bg-[#4A4437]'}`}
+                      style={{ width: `${(row.tpo_count / maxCount) * 100}%` }}
+                    />
+                  </div>
+                </td>
+                <td className="py-1.5 px-3 text-right text-[#B5B0A6]">{row.tpo_count}</td>
+                <td className="hidden py-1.5 pl-3 pr-4 text-[#847F75] sm:table-cell">{row.periods}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="text-[11px] text-[#847F75]">
+        Coverage: {profile.coverage.quotes_used.toLocaleString('en-US')} quotes in {profile.coverage.periods_with_quotes} of{' '}
+        {profile.coverage.periods_in_session} periods
+        {profile.coverage.largest_gap_seconds !== null ? ` · largest gap ${Math.round(profile.coverage.largest_gap_seconds)}s` : ''} · row size{' '}
+        {profile.parameters.row_size} · tick {profile.parameters.tick_size}
+      </p>
+      <DataNotice>{data.notes.join(' ')}</DataNotice>
+    </div>
+  );
+}
+
+function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="rounded-lg border border-[#22211E] bg-[#11110F] p-3">
+      <p className="text-[11px] text-[#847F75]">{label}</p>
+      <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#F1EFEA]">{value}</p>
+      {note && <p className="mt-0.5 text-[11px] text-[#C9A65C]">{note}</p>}
     </div>
   );
 }

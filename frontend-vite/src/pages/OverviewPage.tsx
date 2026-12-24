@@ -40,10 +40,14 @@ import {
   formatSignedNumber,
 } from '../utils/tradingMath';
 import {
+  DataBadge,
   MiniSparkline,
   SectionHeader,
   SegmentedControl,
 } from '../components/ui/Primitives';
+import { LiveQuoteCards } from '../components/live/LiveQuoteBits';
+import { getRuntimeApiConfig } from '../lib/api/config';
+import { useLiveQuotes } from '../lib/api/useBackendData';
 
 interface OverviewPageProps {
   onNavigate: (page: NavPageId) => void;
@@ -93,6 +97,8 @@ export function OverviewPage({ onNavigate, onSelectChartSymbol }: OverviewPagePr
   );
   const [expandedTradeId, setExpandedTradeId] = useState<string>('EX-4821');
 
+  const mockMode = getRuntimeApiConfig().dataMode === 'mock';
+  const live = useLiveQuotes();
   const data = MOCK_OVERVIEW_BY_TIMEFRAME[timeframe];
   const coreQuotes = MOCK_MARKET_QUOTES.filter((q) => q.category === 'Core Index');
   const totalCount = data.winningCount + data.losingCount;
@@ -110,9 +116,13 @@ export function OverviewPage({ onNavigate, onSelectChartSymbol }: OverviewPagePr
     <div className="space-y-6">
       {/* Header Row */}
       <SectionHeader
-        meta="Simulated Prototype · NASDAQ & US30 · NY Session"
+        meta={mockMode ? 'Simulated Prototype · NASDAQ & US30 · NY Session' : 'Live MT5 quotes · Performance panels are sample data'}
         title="Good morning, Trader"
-        subtitle="Here is how your simulated strategy and order flow performance are tracking."
+        subtitle={
+          mockMode
+            ? 'Here is how your simulated strategy and order flow performance are tracking.'
+            : 'Live NAS100 (USTEC) and US30 CFD quotes from MT5. Account performance tracking is not connected yet, so the panels below show sample data.'
+        }
         action={
           <SegmentedControl
             options={TIMEFRAME_OPTIONS}
@@ -122,6 +132,30 @@ export function OverviewPage({ onNavigate, onSelectChartSymbol }: OverviewPagePr
           />
         }
       />
+
+      {!mockMode && (
+        <LiveQuoteCards
+          quotes={live.quotes}
+          loading={live.loading}
+          error={live.error}
+          onRetry={live.refresh}
+          onOpen={(symbol) => {
+            onSelectChartSymbol(symbol);
+            onNavigate('charts');
+          }}
+        />
+      )}
+
+      {!mockMode && (
+        <div className="flex flex-col gap-2 rounded-xl border border-[#3A3630] bg-[#151412] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-[#B5B0A6]">
+            <span className="font-semibold text-[#F1EFEA]">Sample data, not your account.</span>{' '}
+            The performance figures, equity curve, consistency matrix and executions below are
+            simulated examples. TradePilot has no trade-history backend yet and never places broker orders.
+          </p>
+          <DataBadge kind="simulated" label="Sample performance" />
+        </div>
+      )}
 
       {/* 6-Column KPI Strip */}
       <section aria-label="Key performance metrics" className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
@@ -210,7 +244,8 @@ export function OverviewPage({ onNavigate, onSelectChartSymbol }: OverviewPagePr
         </div>
       </section>
 
-      {/* Core Indices Snapshot (NASDAQ & US30) */}
+      {/* Core Indices Snapshot (NASDAQ & US30): simulated, mock mode only */}
+      {mockMode && (
       <section aria-label="Core index snapshot" className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {coreQuotes.map((q) => {
           const isPositive = q.changePts >= 0;
@@ -288,6 +323,7 @@ export function OverviewPage({ onNavigate, onSelectChartSymbol }: OverviewPagePr
           );
         })}
       </section>
+      )}
 
       {/* Primary Focal Anchor: Account Performance Curve */}
       <section aria-label="Account performance chart" className="surface-panel rounded-xl p-5 sm:p-6">

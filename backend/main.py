@@ -1,5 +1,6 @@
 
 import logging
+import os
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
@@ -46,6 +47,13 @@ from services.instruments import (
     cfd_spec_registry,
 )
 from services.market_data_store import get_broker_quotes
+from services.quote_bars import (
+    BARS_LABEL,
+    BARS_NOTES,
+    bar_window,
+    build_quote_bars,
+)
+from services.strategy_catalog import strategy_catalog
 from services.session_calendar import (
     BROKER_TRADING_HOURS_NOTE,
     HOLIDAY_NOTE,
@@ -144,14 +152,43 @@ async def request_validation_exception_handler(
 # CORS CONFIGURATION
 # --------------------------------------------------
 
+DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3001",
+)
+
+
+def cors_origins_from_env(value: Optional[str]) -> list[str]:
+    """
+    Parse TRADEPILOT_CORS_ORIGINS (comma-separated origins). Empty or
+    unset gives the defaults. "*" is refused because credentials are
+    allowed.
+    """
+    if value is None or not value.strip():
+        return list(DEFAULT_CORS_ORIGINS)
+
+    origins = [origin.strip().rstrip("/") for origin in value.split(",")]
+    origins = [origin for origin in origins if origin]
+
+    if "*" in origins:
+        raise ValueError(
+            "TRADEPILOT_CORS_ORIGINS cannot contain '*'; list origins."
+        )
+
+    for origin in origins:
+        if not origin.startswith(("http://", "https://")):
+            raise ValueError(f"Invalid CORS origin: {origin}")
+
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "http://localhost:3001",
-        "http://127.0.0.1:3001",
-    ],
+    allow_origins=cors_origins_from_env(
+        os.environ.get("TRADEPILOT_CORS_ORIGINS")
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -418,6 +455,62 @@ def analyze_order_flow_batch(events: list[MarketEvent]):
             status_code=503,
             detail=STORAGE_UNAVAILABLE_DETAIL,
         )
+
+
+# --------------------------------------------------
+# QUOTE-DERIVED MIDPOINT BARS (read-only)
+# --------------------------------------------------
+
+@app.get("/market-data/quote-bars/{broker_symbol}")
+def get_quote_bars(
+    broker_symbol: str,
+    timeframe: str = Query(default="1m"),
+    limit: int = Query(default=200, ge=1, le=500),
+):
+    """
+    Midpoint OHLC bars from stored genuine MT5 quotes for one broker
+    symbol. Read-only. No volume.
+    """
+    try:
+        symbol = broker_symbol.strip().upper()
+        canonical_symbol = canonical_cfd_symbol(symbol)
+        start, end = bar_window(timeframe, limit, datetime.now(timezone.utc))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+
+    try:
+        quotes = get_broker_quotes(symbol, canonical_symbol, start, end)
+    except sqlite3.Error:
+        logger.exception("Could not read broker quotes.")
+        raise HTTPException(
+            status_code=503,
+            detail=STORAGE_UNAVAILABLE_DETAIL,
+        )
+
+    bars = build_quote_bars(quotes, timeframe)
+
+    return {
+        "status": "success" if bars else "no_data",
+        "label": BARS_LABEL,
+        "broker_symbol": symbol,
+        "canonical_symbol": canonical_symbol,
+        "timeframe": timeframe,
+        "window_start": start.isoformat(),
+        "window_end": end.isoformat(),
+        "count": len(bars),
+        "bars": bars,
+        "notes": list(BARS_NOTES),
+    }
+
+
+# --------------------------------------------------
+# STRATEGY CATALOG (read-only)
+# --------------------------------------------------
+
+@app.get("/strategy/catalog")
+def get_strategy_catalog():
+    """Rules and data requirements of the evaluated strategies."""
+    return strategy_catalog()
 
 
 # --------------------------------------------------

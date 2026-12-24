@@ -1,3 +1,5 @@
+import type { DataMode } from '../lib/api/config';
+
 export type NavPageId =
   | 'overview'
   | 'market-watch'
@@ -215,7 +217,7 @@ export interface RiskConfig {
 
 export interface TerminalSettings {
   apiBaseUrl: string;
-  dataMode: 'mock' | 'fastapi';
+  dataMode: DataMode;
   defaultSymbol: IndexSymbol;
   defaultTimeframe: ChartTimeframe;
   defaultRiskPct: number;

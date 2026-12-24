@@ -126,8 +126,105 @@ export function MockDataBanner({ text }: { text?: string }) {
         {text ?? 'Simulated prototype data · Mock NASDAQ & US30 telemetry for UI review only'}
       </span>
       <span className="hidden whitespace-nowrap shrink-0 font-mono text-[11px] text-[#7D786E] sm:inline">
-        FastAPI adapter ready
+        Mock mode · no backend requests
       </span>
     </div>
+  );
+}
+
+export type BadgeKind = 'live' | 'quote-derived' | 'simulated' | 'unavailable' | 'stale';
+
+const BADGE_STYLES: Record<BadgeKind, { label: string; className: string; dot: string }> = {
+  live: {
+    label: 'Live MT5',
+    className: 'border-[#1F4D3C] bg-[#0F1F19] text-[#4ADEA8]',
+    dot: 'bg-[#4ADEA8]',
+  },
+  'quote-derived': {
+    label: 'Quote-derived',
+    className: 'border-[#4A3F26] bg-[#1A160E] text-[#E2C27E]',
+    dot: 'bg-[#E2C27E]',
+  },
+  simulated: {
+    label: 'Simulated',
+    className: 'border-[#3A3630] bg-[#1A1916] text-[#B5B0A6]',
+    dot: 'bg-[#8F8A80]',
+  },
+  unavailable: {
+    label: 'Unavailable',
+    className: 'border-[#4D2626] bg-[#1F1010] text-[#F27979]',
+    dot: 'bg-[#F27979]',
+  },
+  stale: {
+    label: 'Stale',
+    className: 'border-[#4D3B1F] bg-[#1F170C] text-[#F0B35A]',
+    dot: 'bg-[#F0B35A]',
+  },
+};
+
+/** Says how the data next to it was obtained. Always shown with data. */
+export function DataBadge({ kind, label, title }: { kind: BadgeKind; label?: string; title?: string }) {
+  const style = BADGE_STYLES[kind];
+  return (
+    <span
+      title={title}
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${style.className}`}
+    >
+      <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} aria-hidden="true" />
+      {label ?? style.label}
+    </span>
+  );
+}
+
+type StateKind = 'loading' | 'error' | 'empty' | 'unavailable';
+
+const STATE_TITLES: Record<StateKind, string> = {
+  loading: 'Loading…',
+  error: 'Could not load data',
+  empty: 'No data yet',
+  unavailable: 'Unavailable',
+};
+
+/** Loading / error / empty / unavailable placeholder in the panel style. */
+export function DataStatePanel({
+  kind,
+  title,
+  message,
+  onRetry,
+  compact = false,
+}: {
+  kind: StateKind;
+  title?: string;
+  message?: string;
+  onRetry?: () => void;
+  compact?: boolean;
+}) {
+  const tone = kind === 'error' || kind === 'unavailable' ? 'text-[#F27979]' : 'text-[#C9A65C]';
+  return (
+    <div
+      role={kind === 'error' ? 'alert' : 'status'}
+      className={`rounded-lg border border-dashed border-[#2C2A24] bg-[#11110F] text-center ${compact ? 'px-3 py-4' : 'px-5 py-10'}`}
+    >
+      <p className={`text-sm font-medium ${tone}`}>{title ?? STATE_TITLES[kind]}</p>
+      {message && <p className="mx-auto mt-1.5 max-w-xl text-xs leading-relaxed text-[#9A958B]">{message}</p>}
+      {onRetry && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-3 rounded-md border border-[#2C2A24] bg-[#191815] px-3 py-1.5 text-xs font-medium text-[#B5B0A6] hover:text-[#F1EFEA] cursor-pointer"
+        >
+          Retry
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Thin notice explaining how a panel's numbers were produced. */
+export function DataNotice({ children }: { children: ReactNode }) {
+  return (
+    <p className="rounded-md border border-[#22211E] bg-[#11110F] px-3 py-2 text-[11px] leading-relaxed text-[#8F8A80]">
+      {children}
+    </p>
   );
 }

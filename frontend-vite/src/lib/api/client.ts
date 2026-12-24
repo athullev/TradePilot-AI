@@ -1,4 +1,4 @@
-import { DEFAULT_API_CONFIG, type ApiConfig } from './config';
+import { getRuntimeApiConfig, type ApiConfig } from './config';
 
 export class ApiError extends Error {
   status: number;
@@ -13,60 +13,79 @@ export class ApiError extends Error {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
-  body?: unknown;
-  authToken?: string;
   config?: Partial<ApiConfig>;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+
+function detailMessage(body: unknown): string | null {
+  if (body && typeof body === 'object' && 'detail' in body) {
+    const detail = (body as { detail: unknown }).detail;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0] as { msg?: unknown };
+      if (typeof first?.msg === 'string') return first.msg;
+    }
+  }
+  return null;
 }
 
 /**
- * Minimal typed fetch wrapper prepared for the future FastAPI backend.
- * Includes abort timeout handling and normalized error reporting.
+ * Typed GET against the FastAPI backend, with a timeout and normalised
+ * errors. The dashboard only reads: it never calls write endpoints.
  */
 export async function apiFetch<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-  const cfg: ApiConfig = { ...DEFAULT_API_CONFIG, ...options.config };
+  const cfg: ApiConfig = { ...getRuntimeApiConfig(), ...options.config };
+  const doFetch = options.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), cfg.timeoutMs);
-
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-  };
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.authToken) {
-    headers['Authorization'] = `Bearer ${options.authToken}`;
-  }
+  const onOuterAbort = () => controller.abort();
+  options.signal?.addEventListener('abort', onOuterAbort);
 
   try {
     const url = `${cfg.baseUrl.replace(/\/$/, '')}${endpoint}`;
-    const response = await fetch(url, {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    const response = await doFetch(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
 
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+
     if (!response.ok) {
       throw new ApiError(
-        `FastAPI request failed with status ${response.status}`,
+        detailMessage(body) ?? `Backend request failed with status ${response.status}`,
         response.status,
         endpoint,
       );
     }
 
-    return (await response.json()) as T;
+    if (body === null) {
+      throw new ApiError('Backend returned an empty or invalid response.', response.status, endpoint);
+    }
+
+    return body as T;
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError(`Request timed out after ${cfg.timeoutMs}ms`, 408, endpoint);
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ApiError(
+        options.signal?.aborted ? 'Request cancelled.' : `Request timed out after ${cfg.timeoutMs} ms.`,
+        408,
+        endpoint,
+      );
     }
     throw new ApiError(
-      err instanceof Error ? err.message : 'Unable to reach FastAPI endpoint',
+      `Cannot reach the TradePilot backend at ${cfg.baseUrl}. Is it running?`,
       0,
       endpoint,
     );
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', onOuterAbort);
   }
 }

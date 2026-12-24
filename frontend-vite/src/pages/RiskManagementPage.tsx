@@ -6,7 +6,7 @@ import {
   calculatePositionSize,
   formatCurrency,
 } from '../utils/tradingMath';
-import { SectionHeader } from '../components/ui/Primitives';
+import { DataBadge, SectionHeader } from '../components/ui/Primitives';
 
 export function RiskManagementPage() {
   const [config, setConfig] = useState<RiskConfig>(MOCK_RISK_CONFIG);
@@ -40,10 +40,17 @@ export function RiskManagementPage() {
   return (
     <div className="space-y-6">
       <SectionHeader
-        meta="Simulated Guardrails · Position Sizing Engine"
+        meta="Local calculator · CME futures contract specs"
         title="Risk Management"
         subtitle="Control daily drawdown limits and compute futures contract sizing for NQ, MNQ, YM, and MYM."
+        action={<DataBadge kind="simulated" label="Sample account values" />}
       />
+
+      <p className="rounded-md border border-[#22211E] bg-[#11110F] px-3 py-2 text-[11px] leading-relaxed text-[#8F8A80]">
+        Calculations run in this browser only. The starting account balance, daily P&amp;L and trade counts are
+        sample values for you to edit; they are not read from any account. Contract specifications are for CME
+        futures (NQ, MNQ, YM, MYM), not the USTEC / US30 CFDs, whose contract sizes depend on your broker.
+      </p>
 
       {/* Guardrails Overview */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
