@@ -26,6 +26,20 @@ from services.mt5_time import (
 _FROM_ENVIRONMENT = object()
 
 
+def _with_mt5_lock(method):
+    """Serialise MT5 calls with the trading platform (one IPC client)."""
+    import functools
+
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        from services.mt5_gateway import MT5_LOCK
+
+        with MT5_LOCK:
+            return method(*args, **kwargs)
+
+    return wrapper
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -77,6 +91,7 @@ class MT5MarketDataAdapter:
         # Used only to tell whether a tick has just arrived.
         self._last_seen_ticks = {}
 
+    @_with_mt5_lock
     def connect(self):
         if self.connected:
             return {
@@ -96,6 +111,7 @@ class MT5MarketDataAdapter:
             "message": "Connected to MetaTrader 5."
         }
 
+    @_with_mt5_lock
     def disconnect(self):
         if self.connected:
             mt5.shutdown()
@@ -108,6 +124,7 @@ class MT5MarketDataAdapter:
             "message": "Disconnected from MetaTrader 5."
         }
 
+    @_with_mt5_lock
     def check_connection(self) -> bool:
         """
         Verify that the MT5 terminal is still reachable and connected
@@ -149,6 +166,7 @@ class MT5MarketDataAdapter:
 
         return self.broker_connected
 
+    @_with_mt5_lock
     def read_symbol_spec(self, symbol: str) -> CfdSpec:
         """
         Read and validate the broker's specification for a CFD symbol
@@ -252,6 +270,7 @@ class MT5MarketDataAdapter:
             "changed automatically."
         )
 
+    @_with_mt5_lock
     def get_tick(self, symbol: str):
         if not self.connected:
             raise ConnectionError("MT5 is not connected.")

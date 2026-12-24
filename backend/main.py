@@ -98,12 +98,29 @@ async def lifespan(app: FastAPI):
     log_write_protection_status()
     initialize_database()
 
+    global platform_runtime
+    import asyncio
+    from services import notification_service
+    from services.platform_runtime import PlatformRuntime, build_runtime
+
+    notification_service.hub.bind_loop(asyncio.get_running_loop())
+
     try:
         await mt5_market_data_poller.start()
+
+        if PlatformRuntime.enabled():
+            platform_runtime = build_runtime()
+            platform_runtime.start()
+
         yield
 
     finally:
+        if platform_runtime is not None:
+            platform_runtime.stop()
         await mt5_market_data_poller.stop()
+
+
+platform_runtime = None
 
 
 app = FastAPI(
@@ -854,3 +871,12 @@ def create_test_alert():
             status_code=422,
             detail=str(error),
         )
+
+
+# --------------------------------------------------
+# TRADING PLATFORM (account, instruments, signals, execution)
+# --------------------------------------------------
+
+from api_platform import router as platform_router  # noqa: E402
+
+app.include_router(platform_router)

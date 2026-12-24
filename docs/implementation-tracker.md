@@ -1,0 +1,66 @@
+# TradePilot AI: MT5 demo trading platform implementation tracker
+
+Branch: `feature/mt5-demo-trading-platform` (from `3fe7606`). Production database
+`data/tradepilot.db` must stay byte-identical (SHA-256 `dc650af8…923378f`).
+
+## Audit (2026-12-24, read-only)
+
+### Account and terminal
+- Account: `account_info().trade_mode = 0` (DEMO), server `MetaQuotes-Demo`,
+  company MetaQuotes Ltd. USD, leverage 1:100, hedging, balance 100,000.
+- Terminal: connected. `terminal_info().trade_allowed = False`: the Algo Trading
+  button is off, so the API cannot send orders until the owner enables it.
+
+### Instruments (13,087 discovered)
+
+| Category | Count | Tradable on this server |
+|---|---|---|
+| Nasdaq stocks | 12,921 | 11,005 full |
+| Forex | 126 | all |
+| Metals | 14 | 9 full, 2 close-only, 3 disabled |
+| Indexes | 26 | **none** (`trade_mode = 0`), including USTEC and US30 |
+
+### Data capabilities
+- `copy_rates_*`: broker OHLC works (bid-based); `real_volume = 0`; `tick_volume` is
+  a tick count, not traded volume.
+- `copy_ticks_*`: quotes only (flags 2/4/6). `COPY_TICKS_TRADE` returns 0 for index
+  CFDs and for Nasdaq stocks, so there is no genuine executed-trade or aggressor data.
+- History: only the initial 100,000 deposit deal.
+
+### Strategy code
+- No Fabio Valentini source material exists in the repository.
+- The engine (`strategy_engine.py`) implements three AMT models, all of which
+  require order-flow confirmation:
+  - mean reversion: CVD divergence + absorption
+  - trend following: CVD + footprint
+  - momentum squeeze: tape speed + big orders + footprint
+- It defines no entry/SL/TP rule; risk parameters are supplied by the caller.
+
+## Decisions
+- Trading state lives in a separate SQLite file `trading.db` next to the market
+  database (`TRADEPILOT_TRADING_DB_PATH` overrides). The production DB is never written.
+- One MT5 gateway with a process-wide lock; injectable fake for tests.
+- Strategy rules are preserved verbatim. Without genuine order flow they report
+  `awaiting_confirmation`; no signal is confirmed from quotes.
+- SL/TP template (stop beyond the value-area extreme + the regime buffer, target
+  the POC) is a documented TradePilot default, configurable, **not** from source
+  material.
+- Modes:
+  - `SIGNAL_ONLY` (default)
+  - `DEMO_AUTO` (only with verified demo account, unchanged identity, Algo Trading on,
+    kill switch off, all risk checks)
+  - `LIVE_AUTO` refused in this build
+- Market Profile (TPO) from broker M30 OHLC ranges. Volume profile, CVD, footprint,
+  delta, absorption, imbalances and tape speed are unavailable (no trade data).
+
+## Milestones
+- [x] M0 audit
+- [ ] M1 gateway, account service
+- [ ] M2 instruments, watchlist
+- [ ] M3 broker candles
+- [ ] M4 AMT + provenance
+- [ ] M5 signals
+- [ ] M6 risk, execution, positions, kill switch
+- [ ] M7 notifications (WebSocket), analytics
+- [ ] M8 dashboard
+- [ ] M9 docs, verification
