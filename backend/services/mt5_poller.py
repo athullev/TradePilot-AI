@@ -45,7 +45,10 @@ class MT5MarketDataPoller:
         self._symbol_status = {
             symbol: {
                 "status": "waiting",
+                # Local time the tick was processed (existing field).
                 "last_tick_at": None,
+                # Broker tick time (MT5 time_msc converted to UTC).
+                "last_tick_time": None,
                 "last_bid": None,
                 "last_ask": None,
                 "last_event_id": None,
@@ -192,6 +195,22 @@ class MT5MarketDataPoller:
                 "connected": False,
             }
 
+        # Detect a terminal that has closed or lost the broker since the
+        # last cycle. If the terminal is unreachable the adapter clears
+        # its connected flag, so the next cycle reconnects.
+        if not self.adapter.check_connection():
+            self._last_error = (
+                "MT5 terminal is unreachable or not connected "
+                "to the broker."
+            )
+
+            for details in self._symbol_status.values():
+                details["status"] = "disconnected"
+
+            return {
+                "connected": False,
+            }
+
         for symbol in self.SYMBOLS:
             try:
                 tick = self.adapter.get_tick(symbol)
@@ -223,6 +242,12 @@ class MT5MarketDataPoller:
                         "status": "receiving",
                         "last_tick_at": (
                             datetime.now(timezone.utc).isoformat()
+                        ),
+                        "last_tick_time": (
+                            datetime.fromtimestamp(
+                                tick.time_msc / 1000,
+                                tz=timezone.utc,
+                            ).isoformat()
                         ),
                         "last_bid": tick.bid,
                         "last_ask": tick.ask,

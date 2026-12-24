@@ -61,6 +61,30 @@ class SessionValueAreaManager:
 
         return timestamp.astimezone(timezone.utc)
 
+    def validate_trade(
+        self,
+        timestamp: datetime,
+        price: float,
+        volume: float
+    ) -> None:
+        """
+        Raise ValueError if process_trade would reject this trade.
+
+        Does not change any state, so callers can check a trade before
+        updating other engines.
+        """
+
+        timestamp = self._normalize_timestamp(timestamp)
+
+        self._validate_number(price, "Price")
+        self._validate_number(volume, "Volume", allow_zero=True)
+
+        if (
+            self.current_session_date is not None
+            and timestamp.date() < self.current_session_date
+        ):
+            raise ValueError("Out-of-order session trade received.")
+
     def process_trade(
         self,
         timestamp: datetime,

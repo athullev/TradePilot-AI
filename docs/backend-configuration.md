@@ -1,0 +1,118 @@
+# Backend configuration
+
+This page lists the settings the TradePilot AI backend reads, and the
+behaviour that changed in Phase 2 (backend stabilisation).
+
+## Environment variables
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `TRADEPILOT_API_KEY` | No (recommended) | not set | Protects every endpoint that changes data. When set, clients must send the same value in the `X-API-Key` header. When not set, those endpoints are open (local development only) and a warning is logged at startup. |
+
+The backend reads environment variables from the shell that starts it. It
+does **not** load a `.env` file automatically.
+
+Never commit a real key to git, and never paste it into chats or issues.
+
+### Creating and setting a key (Windows PowerShell)
+
+1. Generate a long random key:
+
+   ```powershell
+   backend\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
+   ```
+
+2. Set it for the current PowerShell window, then start the backend from
+   that same window:
+
+   ```powershell
+   $env:TRADEPILOT_API_KEY = "paste-the-generated-key-here"
+   ```
+
+   The setting lasts until the window is closed.
+
+3. Check that protection is on: open `http://127.0.0.1:8000/health`. The
+   response contains `"security": {"write_protection": "enabled"}`. The key
+   itself is never shown.
+
+### Calling a protected endpoint
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/alerts/test -H "X-API-Key: $env:TRADEPILOT_API_KEY"
+```
+
+Without the header, or with a wrong key, the API answers `401`.
+
+### Endpoints that require the key (when it is set)
+
+| Method | Path | Why |
+|---|---|---|
+| POST | `/market-data/events` | stores a market event |
+| GET | `/market-data/simulate/{symbol}` | stores a synthetic event |
+| POST | `/market-data/simulate/{symbol}/batch` | stores synthetic events |
+| POST | `/order-flow/analyze` | stores and analyses a trade |
+| POST | `/order-flow/analyze/batch` | stores and analyses trades |
+| POST | `/order-flow/reset/{symbol}` | clears analysis state |
+| POST | `/alerts/{alert_id}/acknowledge` | changes an alert |
+| POST | `/alerts/test` | stores a test alert |
+
+Read-only endpoints (`/`, `/health`, `/mt5/status`, `GET /market-data/events`,
+`GET /alerts`, `/order-flow/summary/{symbol}`) and the calculation-only
+endpoints (`/strategy/evaluate`, `/strategy/score`) never need the key.
+
+## Behaviour changes in Phase 2
+
+- **`/health`** now reports API, MT5 and market-data freshness separately.
+  `status` is `"healthy"` only when the MT5 poller is running and connected
+  and every monitored symbol has a broker tick no older than 60 seconds.
+  Otherwise it is `"degraded"`, and `issues` explains why. Outside market
+  hours the data is stale, so `"degraded"` is expected then. The fields
+  `status`, `mt5_poller` and `mt5_connected` are kept.
+- **`/strategy/evaluate` is a dry run.** It never saves alerts. Alerts that
+  would be created are returned with status `"preview"`, and the response
+  has `"alerts_persisted": false`. Alerts are only saved by the live
+  order-flow pipeline.
+- **`/order-flow/analyze` and `/order-flow/analyze/batch` are
+  all-or-nothing.** If any event is rejected, no event is stored and no
+  analysis state changes. Batch errors name the failing event's index.
+  A storage failure returns `503`.
+- **Order-flow summary and reset accept only supported instruments:**
+  `NASDAQ_CFD` and `US30_CFD` (market type `cfd`), `NQ` and `YM`
+  (market type `futures`). Anything else returns `422`.
+- **Order-flow availability:** the summary response includes
+  `order_flow_available` and `order_flow_note`. MT5 supplies CFD quotes
+  (bid/ask) only, so order flow and CVD are reported as unavailable for the
+  CFDs. Volume and aggressor side are never derived from quotes.
+- **Non-finite numbers** (`NaN`, `Infinity`) are rejected with `422`
+  in market events and strategy requests.
+
+## MT5 connection handling
+
+- The adapter checks the terminal every polling cycle with the read-only
+  `terminal_info()` call. If the terminal has closed, the connection is
+  shut down and re-established on a later cycle. If the terminal has lost
+  the broker, polling pauses until the broker connection returns.
+- Ticks up to 5 seconds in the future are accepted, to allow for small
+  clock differences between this PC and the broker. Ticks further in the
+  future are rejected, and ticks older than 60 seconds are ignored.
+- `/mt5/status` shows each symbol's `last_tick_time` (broker time, UTC) as
+  well as `last_tick_at` (when this PC processed it).
+- Only read-only MT5 functions are used. Nothing places, changes or checks
+  orders.
+
+## SQLite decisions
+
+- Each database operation opens a connection, commits on success, rolls
+  back on error, and always closes the connection.
+- A writer waits up to 10 seconds for another writer (for example the MT5
+  poller) before reporting `database is locked`.
+- **WAL mode is not enabled.** Enabling it permanently rewrites the
+  existing database file's header, which would modify `data/tradepilot.db`
+  the next time the backend starts. At the current load the default
+  journal mode with a busy timeout is sufficient. Enabling WAL is a
+  separate, opt-in decision.
+- **No new indexes were added.** Current queries read the newest rows by
+  primary key, and the tables are small (about 14,000 rows), so an index
+  would not help yet and would also change the production file. When the
+  `market_events` table grows large, an index on `(symbol, id)` is the
+  first candidate.

@@ -1,6 +1,7 @@
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -13,10 +14,39 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DATABASE_PATH = DATA_DIR / "tradepilot.db"
 
+# How long a connection waits for another writer (for example the MT5
+# poller thread) to release the database before raising
+# "database is locked".
+SQLITE_BUSY_TIMEOUT_SECONDS = 10.0
 
+
+@contextmanager
 def get_connection():
-    """Create and return a SQLite database connection."""
-    return sqlite3.connect(DATABASE_PATH)
+    """
+    Open a SQLite connection for one unit of work.
+
+    Use as ``with get_connection() as connection:``. On success the
+    transaction is committed; on any exception it is rolled back. The
+    connection is always closed afterwards.
+
+    Journal mode is deliberately left unchanged: enabling WAL would
+    permanently rewrite the existing database file's header.
+    """
+    connection = sqlite3.connect(
+        DATABASE_PATH,
+        timeout=SQLITE_BUSY_TIMEOUT_SECONDS,
+    )
+
+    try:
+        yield connection
+        connection.commit()
+
+    except BaseException:
+        connection.rollback()
+        raise
+
+    finally:
+        connection.close()
 
 
 def initialize_database():
@@ -72,32 +102,61 @@ def get_value(value):
 # MARKET EVENT STORAGE
 # --------------------------------------------------
 
+_INSERT_MARKET_EVENT_SQL = """
+    INSERT INTO market_events (
+        timestamp, symbol, market_type, event_type,
+        bid, ask, last_price, volume,
+        aggressor_side, source, data_quality
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def _market_event_row(event: MarketEvent) -> tuple:
+    return (
+        event.timestamp.isoformat(),
+        get_value(event.symbol),
+        get_value(event.market_type),
+        get_value(event.event_type),
+        event.bid,
+        event.ask,
+        event.last_price,
+        event.volume,
+        get_value(event.aggressor_side),
+        event.source,
+        get_value(event.data_quality)
+    )
+
+
 def save_market_event(event: MarketEvent):
     """Save a market event into the SQLite database."""
     with get_connection() as connection:
-        cursor = connection.execute("""
-            INSERT INTO market_events (
-                timestamp, symbol, market_type, event_type,
-                bid, ask, last_price, volume,
-                aggressor_side, source, data_quality
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            event.timestamp.isoformat(),
-            get_value(event.symbol),
-            get_value(event.market_type),
-            get_value(event.event_type),
-            event.bid,
-            event.ask,
-            event.last_price,
-            event.volume,
-            get_value(event.aggressor_side),
-            event.source,
-            get_value(event.data_quality)
-        ))
+        cursor = connection.execute(
+            _INSERT_MARKET_EVENT_SQL,
+            _market_event_row(event),
+        )
 
-        connection.commit()
         return cursor.lastrowid
+
+
+def save_market_events(events: list[MarketEvent]) -> list[int]:
+    """
+    Save several market events in a single transaction.
+
+    Either every event is stored, or (if any insert fails) none are.
+    Returns the new row IDs in the same order as ``events``.
+    """
+    event_ids = []
+
+    with get_connection() as connection:
+        for event in events:
+            cursor = connection.execute(
+                _INSERT_MARKET_EVENT_SQL,
+                _market_event_row(event),
+            )
+            event_ids.append(cursor.lastrowid)
+
+    return event_ids
 
 
 def get_market_events(symbol: str | None = None, limit: int = 100):

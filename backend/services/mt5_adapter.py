@@ -1,4 +1,5 @@
 
+import logging
 from datetime import datetime, timezone
 
 import MetaTrader5 as mt5
@@ -7,12 +8,19 @@ from schemas.market_data import MarketEvent
 from services.market_data_pipeline import market_data_pipeline
 
 
+logger = logging.getLogger(__name__)
+
+
 class MT5MarketDataAdapter:
     """
     Read-only MetaTrader 5 market data adapter.
 
     Converts MT5 Unix epoch timestamps to UTC,
     validates tick freshness, and processes quotes.
+
+    Only read-only MT5 functions are used (initialize, shutdown,
+    terminal_info, symbol_info, symbol_select, symbol_info_tick).
+    This adapter never places, modifies or checks orders.
     """
 
     SYMBOL_MAPPING = {
@@ -24,8 +32,14 @@ class MT5MarketDataAdapter:
 
     MAX_TICK_AGE_SECONDS = 60
 
+    # Ticks may appear slightly in the future when the local clock runs
+    # behind the broker's. Within this tolerance they are accepted as
+    # fresh; beyond it they are rejected as invalid.
+    MAX_FUTURE_SKEW_SECONDS = 5.0
+
     def __init__(self):
         self.connected = False
+        self.broker_connected = None
 
     def connect(self):
         if self.connected:
@@ -51,10 +65,53 @@ class MT5MarketDataAdapter:
             mt5.shutdown()
             self.connected = False
 
+        self.broker_connected = None
+
         return {
             "status": "success",
             "message": "Disconnected from MetaTrader 5."
         }
+
+    def check_connection(self) -> bool:
+        """
+        Verify that the MT5 terminal is still reachable and connected
+        to the broker. Uses the read-only terminal_info() call.
+
+        - Terminal unreachable: the connection is shut down and
+          ``connected`` becomes False, so the caller can reconnect.
+        - Terminal reachable but not connected to the broker: returns
+          False and keeps the terminal link, so data resumes as soon as
+          the terminal reconnects to the broker.
+        """
+        if not self.connected:
+            return False
+
+        try:
+            terminal = mt5.terminal_info()
+        except Exception:
+            logger.exception("MT5 terminal_info() failed.")
+            terminal = None
+
+        if terminal is None:
+            logger.warning(
+                "MT5 terminal is unreachable; closing the connection."
+            )
+
+            try:
+                mt5.shutdown()
+            except Exception:
+                logger.exception("MT5 shutdown after connection loss failed.")
+
+            self.connected = False
+            self.broker_connected = None
+            return False
+
+        self.broker_connected = bool(getattr(terminal, "connected", False))
+
+        if not self.broker_connected:
+            logger.warning("MT5 terminal is not connected to the broker.")
+
+        return self.broker_connected
 
     def _convert_broker_timestamp_to_utc(self, time_msc: int):
         """
@@ -111,7 +168,7 @@ class MT5MarketDataAdapter:
             current_time - tick_timestamp
         ).total_seconds()
 
-        if age_seconds < 0:
+        if age_seconds < -self.MAX_FUTURE_SKEW_SECONDS:
             raise ValueError(
                 "MT5 tick timestamp is in the future."
             )

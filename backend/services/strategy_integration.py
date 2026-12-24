@@ -266,10 +266,14 @@ class StrategyIntegration:
         strategies,
         risk_validation,
         signal_score,
+        persist=True,
     ):
         """
         Persist alerts only when strategy eligibility,
         signal scoring and risk approval are all confirmed.
+
+        With persist=False nothing is written; each alert that would be
+        created is returned with status "preview".
         """
 
         if not isinstance(signal_score, dict):
@@ -379,6 +383,16 @@ class StrategyIntegration:
                 json.dumps(payload, default=str)
             )
 
+            if not persist:
+                created_alerts.append({
+                    "strategy": strategy_name,
+                    "status": "preview",
+                    "alert_id": None,
+                    "duplicate": None,
+                    "message": "Dry run: this alert was not saved.",
+                })
+                continue
+
             try:
                 alert_result = save_strategy_alert(
                     symbol=symbol,
@@ -406,9 +420,20 @@ class StrategyIntegration:
 
         return created_alerts
 
-    def evaluate(self, analysis: dict) -> dict:
+    def evaluate(self, analysis: dict, persist_alerts: bool = True) -> dict:
+        """
+        Evaluate strategies for one analysis.
+
+        persist_alerts=False performs a dry run: eligible alerts are
+        reported with status "preview" but never written. Use this for
+        caller-supplied analyses that did not come from the live
+        order-flow pipeline.
+        """
         if not isinstance(analysis, dict):
             raise ValueError("Analysis must be a dictionary.")
+
+        if not isinstance(persist_alerts, bool):
+            raise ValueError("persist_alerts must be a boolean.")
 
         profile = analysis.get("volume_profile") or {}
         cvd = analysis.get("cvd") or {}
@@ -457,6 +482,7 @@ class StrategyIntegration:
                     "status": "insufficient_data",
                 }),
                 "alerts": [],
+                "alerts_persisted": persist_alerts,
             }
 
         # 1. CVD direction
@@ -780,8 +806,11 @@ class StrategyIntegration:
                 strategies=results,
                 risk_validation=risk_validation,
                 signal_score=evaluation_result["signal_score"],
+                persist=persist_alerts,
             )
         )
+
+        evaluation_result["alerts_persisted"] = persist_alerts
 
         return evaluation_result
 

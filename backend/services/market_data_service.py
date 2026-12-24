@@ -53,6 +53,21 @@ def process_market_event(event: MarketEvent) -> int:
     Validate, normalize and save market events.
     """
 
+    validated_event = prepare_market_event(event)
+
+    event_id = save_market_event(validated_event)
+
+    return event_id
+
+
+def prepare_market_event(event: MarketEvent) -> MarketEvent:
+    """
+    Validate and normalize a market event without saving it.
+
+    Normalization updates the event in place (UTC timestamp, rounded
+    prices) and the same event is returned.
+    """
+
     validated_event = validate_market_event(event)
 
     validated_event.timestamp = normalize_timestamp(
@@ -75,6 +90,4 @@ def process_market_event(event: MarketEvent) -> int:
             validated_event.volume
         )
 
-    event_id = save_market_event(validated_event)
-
-    return event_id
+    return validated_event

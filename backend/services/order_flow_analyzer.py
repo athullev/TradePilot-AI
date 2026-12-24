@@ -1,4 +1,7 @@
 
+from datetime import datetime
+from math import isfinite
+
 from schemas.market_data import MarketEvent
 
 from services.volume_profile import VolumeProfile
@@ -86,8 +89,14 @@ class OrderFlowAnalyzer:
         self.latest_divergence = None
         self.latest_breakout_acceptance = None
 
-    def process_trade(self, event: MarketEvent) -> dict:
-        """Process one trade through all order-flow engines."""
+    def validate_trade(self, event: MarketEvent) -> None:
+        """
+        Raise ValueError if any engine would reject this trade.
+
+        Runs every check the engines perform, including event ordering,
+        without changing any state. process_trade calls this first, so a
+        rejected trade never leaves the analyzer partially updated.
+        """
 
         event_type = self._get_value(event.event_type)
 
@@ -96,14 +105,56 @@ class OrderFlowAnalyzer:
                 "Order Flow Analyzer only accepts trade events."
             )
 
-        if event.last_price is None or event.last_price <= 0:
+        price = event.last_price
+
+        if (
+            not isinstance(price, (int, float))
+            or isinstance(price, bool)
+            or not isfinite(price)
+            or price <= 0
+        ):
             raise ValueError("Trade price must be greater than zero.")
 
         if event.volume is None:
             raise ValueError("Trade volume is unavailable.")
 
+        if (
+            not isinstance(event.volume, (int, float))
+            or isinstance(event.volume, bool)
+            or not isfinite(event.volume)
+        ):
+            raise ValueError("Trade volume must be a finite number.")
+
         if event.volume < 0:
             raise ValueError("Trade volume cannot be negative.")
+
+        if self._get_value(event.aggressor_side) not in (
+            "buy",
+            "sell",
+            "unknown",
+        ):
+            raise ValueError("Unsupported aggressor side.")
+
+        if (
+            not isinstance(event.timestamp, datetime)
+            or event.timestamp.tzinfo is None
+        ):
+            raise ValueError("Trade timestamp must include a timezone.")
+
+        self.market_bar_builder.validate_trade_order(event)
+
+        self.session_value_area_manager.validate_trade(
+            timestamp=event.timestamp,
+            price=event.last_price,
+            volume=event.volume,
+        )
+
+    def process_trade(self, event: MarketEvent) -> dict:
+        """Process one trade through all order-flow engines."""
+
+        # Reject invalid or out-of-order trades before any engine
+        # state is changed.
+        self.validate_trade(event)
 
         self.current_price = float(event.last_price)
 

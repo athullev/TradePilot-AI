@@ -247,6 +247,15 @@ def pytest_sessionfinish(session, exitstatus):
 # --------------------------------------------------
 
 @pytest.fixture(autouse=True)
+def no_api_key_from_environment(monkeypatch):
+    """
+    Start every test with write protection disabled, whatever the
+    developer's shell has set. Security tests set the key explicitly.
+    """
+    monkeypatch.delenv("TRADEPILOT_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_database(tmp_path, monkeypatch):
     """
     Point the application at a fresh temporary SQLite database.

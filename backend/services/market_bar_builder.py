@@ -48,6 +48,21 @@ class MarketBarBuilder:
             tz=timezone.utc
         )
 
+    def validate_trade_order(self, event: MarketEvent) -> None:
+        """
+        Raise ValueError if the trade would be rejected as out of order.
+
+        Does not change any state, so callers can check a trade before
+        updating other engines.
+        """
+        if self.current_bar is None:
+            return
+
+        bar_start = self._get_bar_start(event.timestamp)
+
+        if bar_start < self.current_bar["timestamp"]:
+            raise ValueError("Out-of-order trade received")
+
     def process_trade(self, event: MarketEvent):
         if self._get_value(event.event_type) != "trade":
             raise ValueError("Only trade events can be processed")

@@ -1,12 +1,27 @@
 
+import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
+from math import isfinite
 
-from schemas.market_data import MarketEvent
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from schemas.api_requests import (
+    StrategyEvaluationRequest,
+    StrategyScoreRequest,
+)
+from schemas.market_data import (
+    MarketEvent,
+    MarketType,
+    validate_instrument,
+)
 
 from services.market_data_store import (
     initialize_database,
@@ -22,6 +37,24 @@ from services.order_flow_manager import order_flow_manager
 from services.strategy_integration import strategy_integration
 from services.strategy_signal_scorer import strategy_signal_scorer
 from services.mt5_poller import mt5_market_data_poller
+from services.mt5_adapter import MT5MarketDataAdapter
+from services.health import build_health_report
+from services.order_flow_processing import (
+    TradeEventError,
+    process_trade_events,
+)
+from services.security import (
+    log_write_protection_status,
+    require_api_key,
+    write_protection_enabled,
+)
+
+
+logger = logging.getLogger(__name__)
+
+# Endpoints that change stored data or in-memory analysis state.
+# Protected when TRADEPILOT_API_KEY is set (see services/security.py).
+WRITE_PROTECTED = [Depends(require_api_key)]
 
 
 # --------------------------------------------------
@@ -30,6 +63,7 @@ from services.mt5_poller import mt5_market_data_poller
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    log_write_protection_status()
     initialize_database()
 
     try:
@@ -46,6 +80,40 @@ app = FastAPI(
     version="0.6.0",
     lifespan=lifespan,
 )
+
+
+# --------------------------------------------------
+# VALIDATION ERRORS
+# --------------------------------------------------
+
+def _json_safe(value):
+    """Replace NaN/Infinity (not valid JSON) with their text form."""
+    if isinstance(value, float) and not isfinite(value):
+        return str(value)
+
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    """
+    Same response as FastAPI's default 422 handler, except that echoed
+    NaN/Infinity inputs are returned as text. The default handler fails
+    to encode them and turns a client error into a server error.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(exc.errors()))},
+    )
 
 
 # --------------------------------------------------
@@ -75,33 +143,18 @@ def get_enum_value(value):
 
 
 def process_order_flow_event(event: MarketEvent):
-    if get_enum_value(event.event_type) != "trade":
-        raise ValueError(
-            "Order Flow Analyzer only accepts trade events."
-        )
+    """
+    Store and analyse one trade event, all-or-nothing.
 
-    if event.volume is None:
-        raise ValueError(
-            "Trade volume is unavailable."
-        )
+    A rejected event is neither stored nor applied to any analyzer.
+    """
+    return process_trade_events([event])[0]
 
-    pipeline_result = market_data_pipeline.process(event)
 
-    if pipeline_result.get("status") != "success":
-        raise ValueError(
-            "Market event was not accepted by the pipeline."
-        )
-
-    analysis = order_flow_manager.process_trade(event)
-
-    strategy_result = strategy_integration.evaluate(analysis)
-
-    return {
-        "status": "success",
-        "market_data": pipeline_result,
-        "analysis": analysis,
-        "strategy_evaluation": strategy_result,
-    }
+STORAGE_UNAVAILABLE_DETAIL = (
+    "Market data storage is temporarily unavailable. "
+    "No events were stored."
+)
 
 
 # --------------------------------------------------
@@ -120,17 +173,25 @@ def home():
 
 @app.get("/health")
 def health_check():
-    mt5_status = mt5_market_data_poller.status
+    """
+    Report API, MT5 and market-data health separately.
 
-    return {
-        "status": "healthy",
-        "mt5_poller": (
-            "running"
-            if mt5_market_data_poller.is_running
-            else "stopped"
+    "status" is "healthy" only when the MT5 poller is running and
+    connected and every monitored symbol has fresh data; otherwise
+    "degraded", with the reasons listed in "issues".
+    """
+    report = build_health_report(
+        poller_status=mt5_market_data_poller.status,
+        max_tick_age_seconds=MT5MarketDataAdapter.MAX_TICK_AGE_SECONDS,
+    )
+
+    report["security"] = {
+        "write_protection": (
+            "enabled" if write_protection_enabled() else "disabled"
         ),
-        "mt5_connected": mt5_status["connected"],
     }
+
+    return report
 
 
 # --------------------------------------------------
@@ -162,7 +223,7 @@ def get_mt5_status():
 # MARKET DATA ENDPOINTS
 # --------------------------------------------------
 
-@app.post("/market-data/events")
+@app.post("/market-data/events", dependencies=WRITE_PROTECTED)
 def create_market_event(event: MarketEvent):
     try:
         return market_data_pipeline.process(event)
@@ -191,12 +252,14 @@ def list_market_events(
     }
 
 
-@app.get("/market-data/simulate/{symbol}")
+@app.get("/market-data/simulate/{symbol}", dependencies=WRITE_PROTECTED)
 def simulate_market_data(symbol: str):
+    # Note: despite being a GET, this stores a synthetic event.
     try:
-        return synthetic_market_data_generator.generate_event(
-            symbol.upper()
-        )
+        with order_flow_manager.lock:
+            return synthetic_market_data_generator.generate_event(
+                symbol.upper()
+            )
 
     except ValueError as error:
         raise HTTPException(
@@ -205,16 +268,20 @@ def simulate_market_data(symbol: str):
         )
 
 
-@app.post("/market-data/simulate/{symbol}/batch")
+@app.post(
+    "/market-data/simulate/{symbol}/batch",
+    dependencies=WRITE_PROTECTED,
+)
 def simulate_market_data_batch(
     symbol: str,
     count: int = Query(default=100, ge=1, le=1000),
 ):
     try:
-        return synthetic_market_data_generator.generate_batch(
-            symbol.upper(),
-            count,
-        )
+        with order_flow_manager.lock:
+            return synthetic_market_data_generator.generate_batch(
+                symbol.upper(),
+                count,
+            )
 
     except ValueError as error:
         raise HTTPException(
@@ -227,7 +294,7 @@ def simulate_market_data_batch(
 # SINGLE ORDER FLOW ANALYSIS
 # --------------------------------------------------
 
-@app.post("/order-flow/analyze")
+@app.post("/order-flow/analyze", dependencies=WRITE_PROTECTED)
 def analyze_order_flow(event: MarketEvent):
     try:
         return process_order_flow_event(event)
@@ -238,12 +305,19 @@ def analyze_order_flow(event: MarketEvent):
             detail=str(error),
         )
 
+    except sqlite3.Error:
+        logger.exception("Storing an order-flow event failed.")
+        raise HTTPException(
+            status_code=503,
+            detail=STORAGE_UNAVAILABLE_DETAIL,
+        )
+
 
 # --------------------------------------------------
 # BATCH ORDER FLOW ANALYSIS
 # --------------------------------------------------
 
-@app.post("/order-flow/analyze/batch")
+@app.post("/order-flow/analyze/batch", dependencies=WRITE_PROTECTED)
 def analyze_order_flow_batch(events: list[MarketEvent]):
     if not events:
         raise HTTPException(
@@ -270,26 +344,24 @@ def analyze_order_flow_batch(events: list[MarketEvent]):
                 detail=f"Volume is unavailable at index {index}.",
             )
 
-    results = []
-    batch_keys = set()
+    batch_keys = {
+        (get_enum_value(event.symbol), get_enum_value(event.market_type))
+        for event in events
+    }
 
     try:
-        for event in events:
-            result = process_order_flow_event(event)
-            results.append(result)
+        # All-or-nothing: if any event fails, no event is stored and
+        # no analyzer is changed.
+        with order_flow_manager.lock:
+            results = process_trade_events(events)
 
-            symbol = get_enum_value(event.symbol)
-            market_type = get_enum_value(event.market_type)
-
-            batch_keys.add((symbol, market_type))
-
-        summaries = {
-            f"{symbol}:{market_type}": order_flow_manager.get_summary(
-                symbol,
-                market_type,
-            )
-            for symbol, market_type in batch_keys
-        }
+            summaries = {
+                f"{symbol}:{market_type}": order_flow_manager.get_summary(
+                    symbol,
+                    market_type,
+                )
+                for symbol, market_type in batch_keys
+            }
 
         return {
             "status": "success",
@@ -298,10 +370,26 @@ def analyze_order_flow_batch(events: list[MarketEvent]):
             "summaries": summaries,
         }
 
+    except TradeEventError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Event at index {error.index} was rejected: {error}. "
+                "No events in this batch were stored or analysed."
+            ),
+        )
+
     except ValueError as error:
         raise HTTPException(
             status_code=422,
             detail=str(error),
+        )
+
+    except sqlite3.Error:
+        logger.exception("Storing an order-flow batch failed.")
+        raise HTTPException(
+            status_code=503,
+            detail=STORAGE_UNAVAILABLE_DETAIL,
         )
 
 
@@ -309,25 +397,26 @@ def analyze_order_flow_batch(events: list[MarketEvent]):
 # ORDER FLOW SUMMARY
 # --------------------------------------------------
 
+CFD_ORDER_FLOW_NOTE = (
+    "MT5 supplies CFD quotes (bid/ask) only. Order flow and CVD require "
+    "genuine trade-level data, which is not available for this instrument."
+)
+
+
 @app.get("/order-flow/summary/{symbol}")
 def get_order_flow_summary(
     symbol: str,
     market_type: str = Query(default="futures"),
 ):
-    symbol = symbol.upper()
-
     try:
-        summary = order_flow_manager.get_summary(
-            symbol,
-            market_type,
-        )
+        # Rejects unsupported instruments before any analyzer is created.
+        symbol, market_type = validate_instrument(symbol, market_type)
 
-        return {
-            "status": "success",
-            "symbol": symbol,
-            "market_type": market_type.lower(),
-            "summary": summary,
-        }
+        with order_flow_manager.lock:
+            summary = order_flow_manager.get_summary(
+                symbol,
+                market_type,
+            )
 
     except ValueError as error:
         raise HTTPException(
@@ -335,29 +424,48 @@ def get_order_flow_summary(
             detail=str(error),
         )
 
+    order_flow_available = summary.get("processed_trade_count", 0) > 0
+
+    if order_flow_available:
+        order_flow_note = None
+    elif market_type == MarketType.CFD.value:
+        order_flow_note = CFD_ORDER_FLOW_NOTE
+    else:
+        order_flow_note = "No trade data has been received yet."
+
+    return {
+        "status": "success",
+        "symbol": symbol,
+        "market_type": market_type,
+        "order_flow_available": order_flow_available,
+        "order_flow_note": order_flow_note,
+        "summary": summary,
+    }
+
 
 # --------------------------------------------------
 # RESET ORDER FLOW
 # --------------------------------------------------
 
-@app.post("/order-flow/reset/{symbol}")
+@app.post("/order-flow/reset/{symbol}", dependencies=WRITE_PROTECTED)
 def reset_order_flow(
     symbol: str,
     market_type: str = Query(default="futures"),
 ):
-    symbol = symbol.upper()
-
     try:
-        order_flow_manager.reset(
-            symbol,
-            market_type,
-        )
+        symbol, market_type = validate_instrument(symbol, market_type)
+
+        with order_flow_manager.lock:
+            order_flow_manager.reset(
+                symbol,
+                market_type,
+            )
 
         return {
             "status": "success",
             "message": "Order flow analysis has been reset.",
             "symbol": symbol,
-            "market_type": market_type.lower(),
+            "market_type": market_type,
         }
 
     except ValueError as error:
@@ -372,9 +480,18 @@ def reset_order_flow(
 # --------------------------------------------------
 
 @app.post("/strategy/evaluate")
-def evaluate_strategy(analysis: dict):
+def evaluate_strategy(request: StrategyEvaluationRequest):
+    """
+    Dry-run strategy evaluation for a caller-supplied analysis.
+
+    Never saves alerts: eligible alerts are returned with status
+    "preview". Alerts are only saved by the live order-flow pipeline.
+    """
     try:
-        return strategy_integration.evaluate(analysis)
+        return strategy_integration.evaluate(
+            request.to_analysis(),
+            persist_alerts=False,
+        )
 
     except ValueError as error:
         raise HTTPException(
@@ -388,10 +505,10 @@ def evaluate_strategy(analysis: dict):
 # --------------------------------------------------
 
 @app.post("/strategy/score")
-def score_strategy(strategy_evaluation: dict):
+def score_strategy(request: StrategyScoreRequest):
     try:
         return strategy_signal_scorer.evaluate(
-            strategy_evaluation
+            request.to_evaluation()
         )
 
     except ValueError as error:
@@ -431,7 +548,7 @@ def list_alerts(
         )
 
 
-@app.post("/alerts/{alert_id}/acknowledge")
+@app.post("/alerts/{alert_id}/acknowledge", dependencies=WRITE_PROTECTED)
 def acknowledge_alert(alert_id: int):
     if alert_id < 1:
         raise HTTPException(
@@ -450,7 +567,7 @@ def acknowledge_alert(alert_id: int):
     return result
 
 
-@app.post("/alerts/test")
+@app.post("/alerts/test", dependencies=WRITE_PROTECTED)
 def create_test_alert():
     try:
         result = save_strategy_alert(
