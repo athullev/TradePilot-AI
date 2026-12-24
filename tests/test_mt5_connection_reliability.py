@@ -29,7 +29,8 @@ def tick_at(offset_seconds, bid=21500.0, ask=21501.0):
 
 @pytest.fixture
 def adapter():
-    instance = MT5MarketDataAdapter()
+    # Fake ticks below are made in UTC, i.e. a UTC+0 broker server.
+    instance = MT5MarketDataAdapter(server_utc_offset_hours=0)
     instance.connected = True
     return instance
 
@@ -128,9 +129,18 @@ def test_slightly_future_ticks_within_skew_are_accepted(adapter, offset):
     assert get_tick_with(adapter, tick) is tick
 
 
-@pytest.mark.parametrize("offset", [6.0, 30.0, 3600.0])
-def test_ticks_beyond_skew_tolerance_are_rejected(adapter, offset):
-    with pytest.raises(ValueError, match="in the future"):
+@pytest.mark.parametrize(
+    "offset, message",
+    [
+        (6.0, "in the future"),
+        (30.0, "in the future"),
+        # Exactly one hour ahead is still rejected, and now reported as a
+        # likely server-offset mismatch (UTC+1 vs configured UTC+0).
+        (3600.0, "server clock appears to be UTC\\+1"),
+    ],
+)
+def test_ticks_beyond_skew_tolerance_are_rejected(adapter, offset, message):
+    with pytest.raises(ValueError, match=message):
         get_tick_with(adapter, tick_at(offset))
 
 
@@ -177,6 +187,10 @@ class FakeAdapter:
 
     def get_tick(self, symbol):
         return self.tick
+
+    def tick_time_utc(self, tick):
+        # UTC+0 broker server.
+        return datetime.fromtimestamp(tick.time_msc / 1000, tz=timezone.utc)
 
     def read_symbol_spec(self, symbol):
         from services.instruments import unknown_cfd_spec

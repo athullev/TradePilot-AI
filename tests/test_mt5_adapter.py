@@ -10,7 +10,8 @@ from services.mt5_adapter import MT5MarketDataAdapter
 
 @pytest.fixture
 def adapter():
-    instance = MT5MarketDataAdapter()
+    # Fake ticks below are made in UTC, i.e. a UTC+0 broker server.
+    instance = MT5MarketDataAdapter(server_utc_offset_hours=0)
     instance.connected = True
     return instance
 

@@ -11,6 +11,19 @@ from services.instruments import (
     validate_cfd_symbol_info,
 )
 from services.market_data_pipeline import market_data_pipeline
+from services.mt5_time import (
+    OFFSET_ENV_VAR,
+    BrokerOffsetMismatchError,
+    BrokerOffsetNotConfiguredError,
+    format_offset,
+    implied_offset_hours,
+    offset_from_env,
+    parse_offset_hours,
+    server_msc_to_utc,
+)
+
+
+_FROM_ENVIRONMENT = object()
 
 
 logger = logging.getLogger(__name__)
@@ -20,8 +33,9 @@ class MT5MarketDataAdapter:
     """
     Read-only MetaTrader 5 market data adapter.
 
-    Converts MT5 Unix epoch timestamps to UTC,
-    validates tick freshness, and processes quotes.
+    Converts MT5 tick times (broker server clock) to UTC using the
+    configured server offset, validates tick freshness, and processes
+    quotes.
 
     Only read-only MT5 functions are used (initialize, shutdown,
     terminal_info, symbol_info, symbol_select, symbol_info_tick).
@@ -39,9 +53,29 @@ class MT5MarketDataAdapter:
     # fresh; beyond it they are rejected as invalid.
     MAX_FUTURE_SKEW_SECONDS = 5.0
 
-    def __init__(self):
+    def __init__(self, server_utc_offset_hours=_FROM_ENVIRONMENT):
         self.connected = False
         self.broker_connected = None
+
+        # Broker server clock offset from UTC, in hours. Set once from
+        # TRADEPILOT_MT5_SERVER_UTC_OFFSET_HOURS (or the argument) and
+        # never changed automatically.
+        self.server_utc_offset_hours = None
+        self.server_offset_error = None
+
+        try:
+            if server_utc_offset_hours is _FROM_ENVIRONMENT:
+                self.server_utc_offset_hours = offset_from_env()
+            elif server_utc_offset_hours is not None:
+                self.server_utc_offset_hours = parse_offset_hours(
+                    str(server_utc_offset_hours)
+                )
+        except ValueError as error:
+            self.server_offset_error = str(error)
+
+        # symbol -> (last time_msc seen, UTC wall time when seen).
+        # Used only to tell whether a tick has just arrived.
+        self._last_seen_ticks = {}
 
     def connect(self):
         if self.connected:
@@ -131,15 +165,91 @@ class MT5MarketDataAdapter:
 
         return validate_cfd_symbol_info(symbol, mt5.symbol_info(symbol))
 
+    def broker_clock_status(self):
+        """Configured broker server offset, for /mt5/status."""
+        offset = self.server_utc_offset_hours
+        return {
+            "setting": OFFSET_ENV_VAR,
+            "configured_offset_hours": offset,
+            "configured_offset": (
+                format_offset(offset) if offset is not None else None
+            ),
+            "configuration_error": self._offset_problem(),
+        }
+
+    def _offset_problem(self):
+        if self.server_offset_error is not None:
+            return self.server_offset_error
+        if self.server_utc_offset_hours is None:
+            return f"{OFFSET_ENV_VAR} is not set."
+        return None
+
     def _convert_broker_timestamp_to_utc(self, time_msc: int):
         """
-        MT5 time_msc is Unix epoch milliseconds.
-        Unix epoch timestamps are already UTC-based.
-        Do not apply the broker server's UTC offset.
+        MT5 time_msc counts milliseconds in the broker SERVER's local
+        clock, not UTC. Subtract the configured server offset.
         """
-        return datetime.fromtimestamp(
-            time_msc / 1000,
-            tz=timezone.utc
+        problem = self._offset_problem()
+
+        if problem is not None:
+            raise BrokerOffsetNotConfiguredError(
+                f"MT5 server clock offset is not configured: {problem} "
+                "Set it and restart the backend."
+            )
+
+        return server_msc_to_utc(time_msc, self.server_utc_offset_hours)
+
+    def tick_time_utc(self, tick):
+        """UTC time of an MT5 tick."""
+        return self._convert_broker_timestamp_to_utc(tick.time_msc)
+
+    def _require_configured_offset(self, time_msc, now):
+        problem = self._offset_problem()
+
+        if problem is None:
+            return
+
+        hint = ""
+        implied, residual = implied_offset_hours(time_msc, now)
+
+        if -self.MAX_TICK_AGE_SECONDS <= residual <= self.MAX_FUTURE_SKEW_SECONDS:
+            hint = (
+                f" If the market is open, the latest tick suggests the "
+                f"server runs on {format_offset(implied)} "
+                f"({OFFSET_ENV_VAR}={implied:g}); confirm with your broker."
+            )
+
+        raise BrokerOffsetNotConfiguredError(
+            f"MT5 server clock offset is not configured: {problem}"
+            f"{hint} Quotes are rejected until it is set and the backend "
+            "is restarted."
+        )
+
+    def _offset_mismatch(self, time_msc, now):
+        """
+        A whole offset different from the configured one that would make
+        this tick fresh, or None. Only meaningful for ticks known to be
+        fresh or for ticks in the future.
+        """
+        implied, residual = implied_offset_hours(time_msc, now)
+
+        if implied == self.server_utc_offset_hours:
+            return None
+
+        if -self.MAX_TICK_AGE_SECONDS <= residual <= self.MAX_FUTURE_SKEW_SECONDS:
+            return implied
+
+        return None
+
+    def _mismatch_error(self, implied):
+        configured = self.server_utc_offset_hours
+        return BrokerOffsetMismatchError(
+            f"MT5 server clock appears to be {format_offset(implied)} but "
+            f"{OFFSET_ENV_VAR} is {configured:g} "
+            f"({format_offset(configured)}). The broker may have changed "
+            "for daylight saving. Quotes are rejected until the setting "
+            "is corrected and the backend is restarted; it is never "
+            "changed automatically."
         )
 
     def get_tick(self, symbol: str):
@@ -176,22 +286,48 @@ class MT5MarketDataAdapter:
         if not hasattr(tick, "time_msc") or tick.time_msc <= 0:
             return None
 
+        current_time = datetime.now(timezone.utc)
+
+        self._require_configured_offset(tick.time_msc, current_time)
+
+        # Did a new tick arrive since we last looked, recently enough
+        # that it must be fresh in reality?
+        previous = self._last_seen_ticks.get(symbol)
+        self._last_seen_ticks[symbol] = (tick.time_msc, current_time)
+        just_arrived = (
+            previous is not None
+            and tick.time_msc > previous[0]
+            and (current_time - previous[1]).total_seconds()
+            <= self.MAX_TICK_AGE_SECONDS
+        )
+
         tick_timestamp = self._convert_broker_timestamp_to_utc(
             tick.time_msc
         )
-
-        current_time = datetime.now(timezone.utc)
 
         age_seconds = (
             current_time - tick_timestamp
         ).total_seconds()
 
         if age_seconds < -self.MAX_FUTURE_SKEW_SECONDS:
+            implied = self._offset_mismatch(tick.time_msc, current_time)
+
+            if implied is not None:
+                raise self._mismatch_error(implied)
+
             raise ValueError(
                 "MT5 tick timestamp is in the future."
             )
 
         if age_seconds > self.MAX_TICK_AGE_SECONDS:
+            # A tick that has just arrived cannot really be stale: if a
+            # different whole offset makes it fresh, the setting is wrong.
+            if just_arrived:
+                implied = self._offset_mismatch(tick.time_msc, current_time)
+
+                if implied is not None:
+                    raise self._mismatch_error(implied)
+
             return None
 
         return tick

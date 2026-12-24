@@ -249,3 +249,40 @@ $env:TRADEPILOT_CORS_ORIGINS = "http://localhost:3000,http://localhost:5173"
 | `GET /market-data/quote-bars/{broker_symbol}?timeframe=1m\|5m\|15m\|1H\|4H&limit=1..500` | Open/high/low/close of the bid/ask midpoint from stored genuine MT5 quotes for that broker symbol only. Bars align to UTC; empty periods are omitted. `sample_count` is the number of stored quote samples, not volume |
 
 Neither endpoint writes to the database or needs the API key.
+
+## MT5 broker server clock offset (`TRADEPILOT_MT5_SERVER_UTC_OFFSET_HOURS`)
+
+MetaTrader 5 reports tick times in the **broker server's clock**, not in
+UTC. A broker whose server runs on UTC+2 reports a tick made at 14:57 UTC as
+16:57. TradePilot converts tick times to UTC by subtracting this offset.
+
+| Value | Meaning |
+|---|---|
+| unset | Every quote is rejected; `/mt5/status` explains why and suggests the offset a fresh tick implies |
+| `2`, `3`, `-5`, `5.5`, `5.75` | Server clock offset in hours (whole quarter hours, -12 to +14) |
+| anything else | Treated as not configured; the error names the bad value |
+
+```powershell
+# Set before starting the backend, in the same PowerShell window:
+$env:TRADEPILOT_MT5_SERVER_UTC_OFFSET_HOURS = "2"
+```
+
+To find the right value, check the current offset in your broker's
+documentation. You can also run the read-only diagnostic while the market is
+open: `python diagnose_mt5_ticks.py` prints "Implied server offset if this
+tick is fresh". Many brokers use UTC+2 in winter and UTC+3 in summer.
+
+Protections are unchanged: ticks more than 5 s in the future are rejected,
+and ticks older than 60 s are treated as stale.
+
+**Daylight-saving changes.** The offset is never changed automatically.
+Quotes are rejected with an error in `/mt5/status`
+("MT5 server clock appears to be UTC+3 but … is 2") in two cases:
+
+- a fresh tick only fits a different whole offset, or
+- a tick that has just arrived looks stale under the configured offset.
+
+Update the variable and restart the backend.
+
+`GET /mt5/status` includes `broker_clock` with the configured offset and any
+configuration error.

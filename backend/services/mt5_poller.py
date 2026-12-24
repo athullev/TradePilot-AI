@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from services.instruments import cfd_spec_registry
 from services.mt5_adapter import mt5_market_data_adapter
+from services.mt5_time import BrokerClockError
 
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,8 @@ class MT5MarketDataPoller:
                 "status": "waiting",
                 # Local time the tick was processed (existing field).
                 "last_tick_at": None,
-                # Broker tick time (MT5 time_msc converted to UTC).
+                # Broker tick time (MT5 time_msc, server clock, converted
+                # to UTC with the configured server offset).
                 "last_tick_time": None,
                 "last_bid": None,
                 "last_ask": None,
@@ -254,10 +256,7 @@ class MT5MarketDataPoller:
                             datetime.now(timezone.utc).isoformat()
                         ),
                         "last_tick_time": (
-                            datetime.fromtimestamp(
-                                tick.time_msc / 1000,
-                                tz=timezone.utc,
-                            ).isoformat()
+                            self.adapter.tick_time_utc(tick).isoformat()
                         ),
                         "last_bid": tick.bid,
                         "last_ask": tick.ask,
@@ -287,6 +286,17 @@ class MT5MarketDataPoller:
                         symbol,
                         result,
                     )
+
+            except BrokerClockError as exc:
+                # Configuration problem, not a crash: log once per new
+                # message instead of a traceback every poll.
+                if self._symbol_status[symbol].get("error") != str(exc):
+                    logger.warning("MT5 %s: %s", symbol, exc)
+
+                self._symbol_status[symbol].update({
+                    "status": "error",
+                    "error": str(exc),
+                })
 
             except Exception as exc:
                 self._symbol_status[symbol].update({

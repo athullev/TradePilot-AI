@@ -39,7 +39,7 @@ from services.order_flow_manager import order_flow_manager
 from services.strategy_integration import strategy_integration
 from services.strategy_signal_scorer import strategy_signal_scorer
 from services.mt5_poller import mt5_market_data_poller
-from services.mt5_adapter import MT5MarketDataAdapter
+from services.mt5_adapter import MT5MarketDataAdapter, mt5_market_data_adapter
 from services.health import build_health_report
 from services.instruments import (
     CFD_ANALYSIS_PARAMETERS,
@@ -279,6 +279,8 @@ def get_mt5_status():
         # Broker CFD specifications read from MT5 symbol_info();
         # "unknown" until read and validated.
         "symbol_specs": cfd_spec_registry.snapshot(),
+        # Broker server clock offset used to convert MT5 tick times.
+        "broker_clock": mt5_market_data_adapter.broker_clock_status(),
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
