@@ -261,8 +261,8 @@ def list_instruments(classification: Optional[str] = None, selection_status: Opt
                      paper_enabled: Optional[bool] = None, asset: Optional[str] = None,
                      search: Optional[str] = None, limit: int = 200, offset: int = 0,
                      ns: Optional[str] = None) -> Dict[str, Any]:
-    with store.connect() as conn:
-        rows = list(store.all_instruments(conn, ns or namespace()).values())
+    with store.read() as conn:
+        rows = [] if conn is None else list(store.all_instruments(conn, ns or namespace()).values())
 
     def keep(r: Dict[str, Any]) -> bool:
         if classification and r["classification"] != classification.upper():
@@ -292,16 +292,17 @@ def list_instruments(classification: Optional[str] = None, selection_status: Opt
 
 
 def get_instrument(iid: str) -> Optional[Dict[str, Any]]:
-    with store.connect() as conn:
-        row = conn.execute("SELECT * FROM cr_instruments WHERE instrument_id = ?", (iid,)).fetchone()
+    with store.read() as conn:
+        row = None if conn is None else conn.execute(
+            "SELECT * FROM cr_instruments WHERE instrument_id = ?", (iid,)).fetchone()
     return _present(store.row_to_dict(row)) if row else None
 
 
 def summary(ns: Optional[str] = None) -> Dict[str, Any]:
     ns = ns or namespace()
-    with store.connect() as conn:
-        rows = list(store.all_instruments(conn, ns).values())
-        last = conn.execute("SELECT * FROM cr_syncs WHERE namespace = ? ORDER BY at DESC, rowid DESC LIMIT 1",
+    with store.read() as conn:
+        rows = [] if conn is None else list(store.all_instruments(conn, ns).values())
+        last = None if conn is None else conn.execute("SELECT * FROM cr_syncs WHERE namespace = ? ORDER BY at DESC, rowid DESC LIMIT 1",
                             (ns,)).fetchone()
     by_cls: Dict[str, int] = {s: 0 for s in STATUSES}
     by_sel: Dict[str, int] = {}
@@ -326,6 +327,8 @@ def set_flags(iid: str, analysis: Optional[bool] = None, paper: Optional[bool] =
     if analysis is None and paper is None:
         raise RegistryError("Nothing to change: give analysis and/or paper.")
     at = _now()
+    if not store.db_path().exists():
+        raise RegistryError(f"Unknown instrument {iid}.")
     with store.connect() as conn:
         raw = conn.execute("SELECT * FROM cr_instruments WHERE instrument_id = ?", (iid,)).fetchone()
         if raw is None:
@@ -360,6 +363,8 @@ def record_data_status(iid: str, verified_timeframes: List[str], data_availabili
     quality, and (when profiled) observed sessions. Never changes classification, contract, flags or
     lifecycle. Returns False for an unknown instrument.
     """
+    if not store.db_path().exists():
+        return False
     with store.connect() as conn:
         raw = conn.execute("SELECT timeframes, sessions FROM cr_instruments WHERE instrument_id = ?", (iid,)).fetchone()
         if raw is None:

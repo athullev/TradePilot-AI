@@ -28,6 +28,13 @@ def enabled() -> bool:
     return os.environ.get(ENABLE_ENV_VAR, "0").strip().lower() in ("1", "true", "yes", "on")
 
 
+def one_shot_spent(port) -> bool:
+    """True when an exact-path one-shot gateway has used its only worker and that worker is gone."""
+    health = port.isolation_health() if hasattr(port, "isolation_health") else None
+    shot = (health or {}).get("one_shot")
+    return bool(shot) and shot["attempts"] >= shot["max_worker_starts"] and not health.get("worker_pid_running")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="TradePilot multi-crypto data engine (read-only).")
     parser.add_argument("--once", action="store_true", help="run one cycle and exit")
@@ -59,6 +66,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                          r["by_status"])
             if args.once:
                 break
+            if one_shot_spent(port):
+                logging.error("The exact-path one-shot connection is spent; stopping. Start a new "
+                              "operator-confirmed run.")
+                return 3
             time.sleep(max(5.0, args.interval))
     except KeyboardInterrupt:
         pass

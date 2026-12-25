@@ -115,6 +115,17 @@ def connect() -> Iterator[sqlite3.Connection]:
             conn.close()
 
 
+@contextmanager
+def read() -> Iterator[Optional[sqlite3.Connection]]:
+    """Connection for READS only: yields None when the database file does not exist, so a read (for
+    example an API GET before any collection) never creates the file."""
+    if not db_path().exists():
+        yield None
+        return
+    with connect() as conn:
+        yield conn
+
+
 def row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
     out = dict(row)
     for c in JSON_COLUMNS:
@@ -151,5 +162,7 @@ def events(instrument_id: Optional[str] = None, limit: int = 200, kind: Optional
         args.append(kind)
     sql += " ORDER BY id DESC LIMIT ?"
     args.append(max(1, min(int(limit), 5000)))
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         return [{**dict(r), "detail": json.loads(r["detail"])} for r in conn.execute(sql, args).fetchall()]

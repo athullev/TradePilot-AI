@@ -50,11 +50,18 @@ The registry is not merged with the Elliott scan-state registry. The engine writ
 
 Follow-up cycles request `max(50, bars since the last stored bar + 10)`, capped at 5000. This makes a recovery request sized to the outage. Each stream keeps 10,000 bars.
 
+**Outages longer than the cap.** When a capped request still cannot reach the last stored bar, the stretch in between is recorded as a `HISTORY_DISCONTINUITY`:
+- The stream keeps `metrics.discontinuity`, with the last bar before, `continuity_from` and the number of unrecovered bars, and an event is emitted.
+- Continuity is judged only from `continuity_from` onwards.
+- The older history is kept, and never counted as missing data.
+- Missing bars after `continuity_from` are still detected.
+- The marker persists across later saves (NO_DATA, NOT_COLLECTED), so a second outage never re-counts the old stretch.
+
 ## Collection decision (per instrument, from the registry)
 
 | Registry state | Engine status | Data calls |
 |---|---|---|
-| Inactive (removed or no longer crypto) | `NOT_COLLECTED` / `INACTIVE`. Stored history is retained. | none |
+| Inactive (removed or no longer crypto) | `NOT_COLLECTED` / `INACTIVE`. Stored history is retained, and every existing stream of the instrument is also marked `NOT_COLLECTED` (score `null`). On re-addition (same instrument ID) the streams resume with a `COLLECTION_RESUMED` reason and event, and the removal window is backfilled. | none |
 | CONFLICT or UNSUPPORTED | `NOT_COLLECTED` / `CLASSIFICATION_<status>`, with the registry's reason | none |
 | Analysis disabled (default for PROBABLE) | `NOT_COLLECTED` / `ANALYSIS_DISABLED` | none |
 | Hidden (`DISCOVERED_NOT_SELECTED`) | `SELECTION_REQUIRED` / `NOT_IN_MARKET_WATCH` | none (`symbol_select` is not permitted) |
@@ -126,7 +133,8 @@ No broker session schedule is declared: the MT5 Python API does not expose one. 
 
 **Spread** (per instrument, from one quote per cycle):
 - Spread in points is `(ask − bid) / point`.
-- The baseline is the instrument's own recent bar spreads on its smallest timeframe, falling back to its own accepted quote samples.
+- The baseline is the instrument's own recent valid **quote** spreads, the measured quantity. All valid samples are included; the median/MAD statistic is robust to the anomalies among them.
+- Until 20 quote samples exist, the smallest timeframe's bar spreads bootstrap the baseline. MT5 may record bar spreads differently from live quotes, so bars are never the long-term baseline.
 - `ANOMALY` when the spread exceeds `median + 6 × max(1.4826 × MAD, 10 % of median, 1 point)`.
 - `UNVERIFIED` until there are 20 samples.
 - `INVALID_QUOTE` when bid or ask is non-positive or crossed.
@@ -166,22 +174,26 @@ set TRADEPILOT_CRYPTO_DATA_ENABLED=1
 python -m services.crypto_data.run --once --with-discovery
 ```
 
-It uses `ReadOnlyMT5Port(allow_symbol_select=False)`, so the isolated worker, exact-path targeting, Job Object containment and the one-shot rule all apply. In exact-path mode one process makes one connection attempt: discovery and data share that one gateway.
+It uses `ReadOnlyMT5Port(allow_symbol_select=False)`, so the isolated worker, exact-path targeting, Job Object containment and the one-shot rule all apply. In exact-path mode one process makes one connection attempt: discovery and data share that one gateway. In loop mode the runner exits with code 3 once that one-shot gateway is spent (its worker is gone), instead of cycling without a connection.
 
 ## API (`/api/v1/crypto/data`, GET only)
+
+Reads never create the database: before the first collection the endpoints return empty results (or 404), and no file is written.
 
 | Path | Returns |
 |---|---|
 | `/health?status=` | Every instrument's health, plus counts by status |
-| `/events?kind=` | Engine events: `STREAM_STATUS`, `HEALTH_STATUS`, `RECOVERED`, `SPREAD_ANOMALY`, `NOT_COLLECTED`, `COLLECTION_STOPPED` |
+| `/events?kind=` | Engine events: `STREAM_STATUS`, `HEALTH_STATUS`, `RECOVERED`, `SPREAD_ANOMALY`, `NOT_COLLECTED`, `COLLECTION_STOPPED`, `COLLECTION_RESUMED`, `HISTORY_DISCONTINUITY` |
+| `/quality` | Data-quality summary per instrument: status, score, minimum stream score, spread status, per-timeframe status and score |
 | `/{instrument_id}/health` | Health plus every stream's state |
+| `/{instrument_id}/streams/{timeframe}` | One stream's status, score, reasons and metrics |
 | `/{instrument_id}/candles?timeframe=&limit=` | Stored completed candles |
 | `/{instrument_id}/spreads` | Spread samples |
 | `/{instrument_id}/events` | Events for one instrument |
 
 ## Tests
 
-`tests/crypto_data/test_crypto_data_engine.py` (34 tests) and `tests/crypto_data/synthetic_market.py`. The synthetic market is deterministic, with per-instrument schedules (24/7, a daily maintenance hour, a weekend pause, new listings), prices, ticks and digits, plus fault injection. `test_read_only_boundary.py` covers every module. Six engine guards were mutation-tested, and each mutation was caught.
+`tests/crypto_data/test_crypto_data_engine.py` (34 tests), `tests/crypto_data/test_foundation_hardening.py` (18 regression tests for the final-audit fixes) and `tests/crypto_data/synthetic_market.py`. The synthetic market is deterministic, with per-instrument schedules (24/7, a daily maintenance hour, a weekend pause, new listings), prices, ticks and digits, plus fault injection. `test_read_only_boundary.py` covers every module. Six engine guards were mutation-tested, and each mutation was caught.
 
 ## Known limitations
 

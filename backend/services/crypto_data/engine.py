@@ -98,6 +98,8 @@ def stream_score(status: str, m: Dict[str, Any]) -> Optional[float]:
     - 5 if any unverified gap - 25 if STALE (10 if STALE_UNCONFIRMED) - 15 if INSUFFICIENT_HISTORY
     - 10 if the time basis is not UTC. NO_DATA and ERROR score 0.
     """
+    if status in (NOT_COLLECTED, SELECTION_REQUIRED):
+        return None
     if status in (NO_DATA, ERROR):
         return 0.0
     i = m.get("issues", {})
@@ -181,6 +183,10 @@ class CryptoDataEngine:
         decision, why = self.collection_decision(inst)
         previous = store.get_health(iid)
         if decision != "COLLECT":
+            for prev_stream in store.streams(iid):            # stopped streams say so (history is kept)
+                if prev_stream["status"] != decision:
+                    self._save_stream(inst, prev_stream["timeframe"], decision, [why],
+                                      {"last_bar_time": prev_stream.get("last_bar_time")}, now, prev_stream)
             health = self._health_record(inst, decision, None, [why], {"streams": {}}, now)
             if previous is None or previous["status"] != decision:
                 store.add_event(iid, symbol, None, "COLLECTION_STOPPED" if previous else "NOT_COLLECTED",
@@ -236,6 +242,15 @@ class CryptoDataEngine:
                                      stored_last=store.last_bar_time(iid, tf))
 
         bars, issues = validate_bars(fetched.rows, seconds, now)
+        discontinuity = dict((prev or {}).get("metrics", {}).get("discontinuity") or {}) or None
+        if (last_before is not None and bars and count >= self.config.max_backfill_bars
+                and bars[0]["time"] > last_before + seconds):
+            # The outage is longer than one capped backfill request: the bars between the last stored
+            # bar and the first returned one cannot be recovered. Label the break and judge continuity
+            # only from the returned history onwards (the older history is kept, not counted as missing).
+            discontinuity = {"last_bar_before": last_before, "continuity_from": bars[0]["time"],
+                             "unrecovered_bars": (bars[0]["time"] - last_before) // seconds - 1, "at": now}
+            store.add_event(iid, symbol, tf, "HISTORY_DISCONTINUITY", discontinuity, now)
         for k, v in (fetched.pre_issues or {}).items():
             key = {"misaligned": "timestamp_misaligned"}.get(k, k)
             issues[key] = issues.get(key, 0) + int(v or 0)
@@ -246,8 +261,9 @@ class CryptoDataEngine:
         times = store.candle_times(iid, tf, self.config.retention_bars)
         profile = sessions.choose_profile(instrument_profile, times, seconds)
         schedule = self.schedules.get(iid)
-        gaps = sessions.classify_stream_gaps(times, seconds, profile, schedule)
-        expected = len(times) + gaps["missing_bars"]
+        judged = times if discontinuity is None else [t for t in times if t >= discontinuity["continuity_from"]]
+        gaps = sessions.classify_stream_gaps(judged, seconds, profile, schedule)
+        expected = len(judged) + gaps["missing_bars"]
         metrics: Dict[str, Any] = {
             "requested": count, "received": len(fetched.rows), "accepted": len(bars), "inserted": inserted,
             "revised": revised, "stored": len(times), "issues": issues, "gaps": gaps,
@@ -255,8 +271,18 @@ class CryptoDataEngine:
             "time_basis": fetched.time_basis, "profile_weeks": sessions.weeks_observed(profile),
             "first_bar_time": times[0] if times else None, "last_bar_time": times[-1] if times else None,
         }
+        if discontinuity is not None:
+            metrics["discontinuity"] = discontinuity
         reasons: List[Dict[str, Any]] = []
         status = HEALTHY
+        if prev and prev["status"] in (NOT_COLLECTED, SELECTION_REQUIRED):
+            reasons.append(_reason("COLLECTION_RESUMED", f"Collection resumed after {prev['status']}."))
+            store.add_event(iid, symbol, tf, "COLLECTION_RESUMED", {"after": prev["status"], "backfilled_bars": inserted},
+                            now)
+        if discontinuity is not None:
+            reasons.append(_reason("HISTORY_DISCONTINUITY", f"{discontinuity['unrecovered_bars']} bar(s) before "
+                                                            f"{discontinuity['continuity_from']} could not be "
+                                                            "backfilled; continuity is judged from there."))
 
         if not times:
             rejected = sum(v for k, v in issues.items() if k != "forming")
@@ -315,7 +341,7 @@ class CryptoDataEngine:
         if revised:
             problems.append(_reason("HISTORY_REVISED", f"{revised} stored candle(s) changed by the source."))
         reasons.extend(problems)
-        if status == HEALTHY and any(p["code"] not in ("UNVERIFIED_GAPS",) for p in problems):
+        if status == HEALTHY and any(p["code"] != "UNVERIFIED_GAPS" for p in problems):
             status = DEGRADED
 
         if prev and prev["status"] in INTERRUPTED and status in GOOD:
@@ -331,6 +357,9 @@ class CryptoDataEngine:
     def _save_stream(self, inst: Dict[str, Any], tf: str, status: str, reasons: List[Dict[str, Any]],
                      metrics: Dict[str, Any], now: float, prev: Optional[Dict[str, Any]],
                      stored_last: Optional[int] = None) -> Dict[str, Any]:
+        carried = ((prev or {}).get("metrics") or {}).get("discontinuity")
+        if carried and "discontinuity" not in metrics:
+            metrics = {**metrics, "discontinuity": carried}    # a history break stays labelled across saves
         interrupted_since = None
         if status in INTERRUPTED:
             interrupted_since = (prev or {}).get("interrupted_since") or now
@@ -370,12 +399,16 @@ class CryptoDataEngine:
             return {"status": QUOTE_INVALID, "reason": f"Invalid quote bid={bid} ask={ask}.", "bid": bid, "ask": ask}
         points = round((ask - bid) / point, 2)
 
-        smallest = min(self.config.timeframes, key=lambda tf: TIMEFRAME_SECONDS[tf])
-        baseline = [float(v) for v in store.recent_bar_spreads(iid, smallest, self.config.spread_window)]
-        source = f"{smallest} bar spreads"
+        # Baseline: the instrument's own recent valid quote spreads (the quantity being judged); bar spreads
+        # only bootstrap it, because MT5 may record bar spreads differently from live quotes.
+        baseline = [r["spread_points"] for r in store.spreads(iid, self.config.spread_window)
+                    if r["spread_points"] is not None]
+        source = "recent quote samples"
         if len(baseline) < self.config.spread_min_samples:
-            baseline = [r["spread_points"] for r in store.spreads(iid, self.config.spread_window, status=SPREAD_OK)]
-            source = "recent quote samples"
+            smallest = min(self.config.timeframes, key=lambda tf: TIMEFRAME_SECONDS[tf])
+            bar_spreads = [float(v) for v in store.recent_bar_spreads(iid, smallest, self.config.spread_window)]
+            if len(bar_spreads) >= self.config.spread_min_samples:
+                baseline, source = bar_spreads, f"{smallest} bar spreads (bootstrap)"
         out: Dict[str, Any] = {"bid": bid, "ask": ask, "spread_points": points, "baseline_source": source,
                                "baseline_samples": len(baseline)}
         if len(baseline) < self.config.spread_min_samples:

@@ -45,7 +45,7 @@ def run_child(exe, mode, tmp_path):
     out = tmp_path / f"{mode}-{abs(hash(exe))}"
     out.mkdir()
     proc = subprocess.run([exe, "-I", CHILD, BACKEND, str(out), mode], capture_output=True, text=True, timeout=180)
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 0, f"child exit {proc.returncode}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
     result = json.loads(proc.stdout.strip().splitlines()[-1])
     print(f"\n[{mode} | {exe}] {json.dumps(result)}")        # actual Windows results, visible with -s
     return result
@@ -82,9 +82,10 @@ def test_job_blocks_a_marker_child_with_quota_error_and_refuses_breakaway(tmp_pa
 @needs_standard
 def test_production_containment_passes_its_canary_and_blocks_marker_children(tmp_path):
     r = run_child(STANDARD, "full", tmp_path)
-    assert "refused" not in r and r["packaged_python"] is False
-    assert r["containment"]["canary"] == {"canary": "BLOCKED", "winerror": 1816}
-    assert r["normal"]["marker_exists"] is False and r["breakaway"]["marker_exists"] is False
+    detail = json.dumps(r, indent=1)                 # full Windows result in any failure message
+    assert "refused" not in r and r["packaged_python"] is False, detail
+    assert r["containment"]["canary"] == {"canary": "BLOCKED", "winerror": 1816}, detail
+    assert r["normal"]["marker_exists"] is False and r["breakaway"]["marker_exists"] is False, detail
 
 
 @windows_only

@@ -543,7 +543,12 @@ def test_api_read_endpoints():
     assert client.get("/api/v1/crypto/data/events").json()["items"]
     from api_crypto_data import router
     assert {m for r in router.routes for m in r.methods} == {"GET"}                    # no collection trigger
-    assert len(router.routes) == 6
+    assert len(router.routes) == 8
+    q = client.get("/api/v1/crypto/data/quality").json()
+    assert q["total"] == 3 and all(len(i["timeframes"]) == 7 and i["score"] == 100.0 for i in q["items"])
+    st = client.get(f"/api/v1/crypto/data/{iid('#LTCUSD')}/streams/h4").json()
+    assert st["timeframe"] == "H4" and st["symbol"] == "#LTCUSD" and st["status"] == "HEALTHY"
+    assert client.get(f"/api/v1/crypto/data/{iid('#LTCUSD')}/streams/M2").status_code == 422
 
 
 def test_runner_refuses_unless_enabled(monkeypatch):

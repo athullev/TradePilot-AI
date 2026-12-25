@@ -89,6 +89,17 @@ def connect() -> Iterator[sqlite3.Connection]:
             conn.close()
 
 
+@contextmanager
+def read() -> Iterator[Optional[sqlite3.Connection]]:
+    """Connection for READS only: yields None when the database file does not exist, so a read (for
+    example an API GET before any collection) never creates the file."""
+    if not db_path().exists():
+        yield None
+        return
+    with connect() as conn:
+        yield conn
+
+
 def _dumps(v: Any) -> str:
     return json.dumps(v, sort_keys=True, default=str)
 
@@ -122,21 +133,27 @@ def upsert_candles(instrument_id: str, symbol: str, timeframe: str, bars: Sequen
 
 
 def candle_times(instrument_id: str, timeframe: str, limit: int) -> List[int]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         rows = conn.execute("SELECT time FROM cd_candles WHERE instrument_id = ? AND timeframe = ? "
                             "ORDER BY time DESC LIMIT ?", (instrument_id, timeframe, int(limit))).fetchall()
     return [r[0] for r in reversed(rows)]
 
 
 def candles(instrument_id: str, timeframe: str, limit: int = 500) -> List[Dict[str, Any]]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         rows = conn.execute("SELECT * FROM cd_candles WHERE instrument_id = ? AND timeframe = ? "
                             "ORDER BY time DESC LIMIT ?", (instrument_id, timeframe, int(limit))).fetchall()
     return [dict(r) for r in reversed(rows)]
 
 
 def recent_bar_spreads(instrument_id: str, timeframe: str, limit: int) -> List[int]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         rows = conn.execute("SELECT spread FROM cd_candles WHERE instrument_id = ? AND timeframe = ? "
                             "AND spread IS NOT NULL ORDER BY time DESC LIMIT ?",
                             (instrument_id, timeframe, int(limit))).fetchall()
@@ -144,7 +161,9 @@ def recent_bar_spreads(instrument_id: str, timeframe: str, limit: int) -> List[i
 
 
 def last_bar_time(instrument_id: str, timeframe: str) -> Optional[int]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return None
         row = conn.execute("SELECT MAX(time) FROM cd_candles WHERE instrument_id = ? AND timeframe = ?",
                            (instrument_id, timeframe)).fetchone()
     return row[0]
@@ -162,7 +181,9 @@ def prune(instrument_id: str, timeframe: str, keep: int) -> int:
 # ---------------- streams / health / spreads / events ----------------
 
 def get_stream(instrument_id: str, timeframe: str) -> Optional[Dict[str, Any]]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return None
         row = conn.execute("SELECT * FROM cd_streams WHERE instrument_id = ? AND timeframe = ?",
                            (instrument_id, timeframe)).fetchone()
     return _stream(row) if row else None
@@ -175,7 +196,9 @@ def _stream(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def streams(instrument_id: str) -> List[Dict[str, Any]]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         rows = conn.execute("SELECT * FROM cd_streams WHERE instrument_id = ? ORDER BY timeframe",
                             (instrument_id,)).fetchall()
     return [_stream(r) for r in rows]
@@ -203,13 +226,17 @@ def _health(row: sqlite3.Row) -> Dict[str, Any]:
 
 
 def get_health(instrument_id: str) -> Optional[Dict[str, Any]]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return None
         row = conn.execute("SELECT * FROM cd_health WHERE instrument_id = ?", (instrument_id,)).fetchone()
     return _health(row) if row else None
 
 
 def all_health() -> List[Dict[str, Any]]:
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         return [_health(r) for r in conn.execute("SELECT * FROM cd_health ORDER BY symbol").fetchall()]
 
 
@@ -230,7 +257,9 @@ def spreads(instrument_id: str, limit: int = 200, status: Optional[str] = None) 
         args.append(status)
     sql += " ORDER BY id DESC LIMIT ?"
     args.append(int(limit))
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         return [dict(r) for r in conn.execute(sql, args).fetchall()]
 
 
@@ -251,5 +280,7 @@ def events(instrument_id: Optional[str] = None, kind: Optional[str] = None, limi
         args.append(kind)
     sql += " ORDER BY id DESC LIMIT ?"
     args.append(max(1, min(int(limit), 5000)))
-    with connect() as conn:
+    with read() as conn:
+        if conn is None:
+            return []
         return [{**dict(r), "detail": json.loads(r["detail"])} for r in conn.execute(sql, args).fetchall()]
