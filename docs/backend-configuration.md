@@ -286,3 +286,16 @@ Update the variable and restart the backend.
 
 `GET /mt5/status` includes `broker_clock` with the configured offset and any
 configuration error.
+
+
+## Crypto registry and data engine
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TRADEPILOT_CRYPTO_REGISTRY` | `1` | `0` stops the Elliott discovery pass from feeding the crypto registry |
+| `TRADEPILOT_CRYPTO_REGISTRY_DB_PATH` | `crypto_registry.db` next to the platform database | Crypto instrument registry store |
+| `TRADEPILOT_CRYPTO_REGISTRY_NAMESPACE` | `default` | Namespace in stable instrument IDs |
+| `TRADEPILOT_CRYPTO_DATA_DB_PATH` | `crypto_market_data.db` next to the platform database | Data engine store (candles, streams, health, spreads, events) |
+| `TRADEPILOT_CRYPTO_DATA_ENABLED` | `0` | The operator runner `python -m services.crypto_data.run` refuses to start unless this is `1`; it contacts the configured terminal, so it requires approval |
+
+APIs: `/api/v1/crypto/instruments` (registry; only the flags PUT for analysis and paper needs the API key) and `/api/v1/crypto/data` (GET only). Details: `docs/crypto/`.

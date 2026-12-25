@@ -74,6 +74,6 @@ Full guide: `docs/trading-platform.md`. Open items needing the owner:
 
 ## Crypto multi-instrument expansion
 - [x] Slice 1: crypto instrument discovery and registry (classification evidence, stable IDs, exact symbols, contract storage, hidden symbols as `DISCOVERED_NOT_SELECTED`, change history, analysis and paper flags, demo execution locked off, read API). Synthetic data only; see `docs/crypto/CRYPTO_INSTRUMENT_REGISTRY.md`.
-- [ ] Slice 2: multi-crypto data engine (awaiting approval)
+- [x] Slice 2: multi-crypto data engine (M1–D1 streams per instrument, validation, session profiles, freshness vs closures, spread anomalies, health and quality scores, recovery with backfill, isolation, registry write-back, read-only API, gated runner). Synthetic data only; see `docs/crypto/CRYPTO_DATA_ENGINE.md`.
 - [ ] Slice 3: per-instrument Elliott Wave and the registry dashboard views
 - [ ] Roadmap phases 10–16 with multi-crypto scope (execution default to become `DISABLED` in the execution-engine phase)

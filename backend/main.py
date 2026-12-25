@@ -913,3 +913,12 @@ app.include_router(elliott_wave_router)
 from api_crypto_registry import router as crypto_registry_router  # noqa: E402
 
 app.include_router(crypto_registry_router)
+
+
+# --------------------------------------------------
+# MULTI-CRYPTO DATA ENGINE (read-only health, candles, spreads)
+# --------------------------------------------------
+
+from api_crypto_data import router as crypto_data_router  # noqa: E402
+
+app.include_router(crypto_data_router)

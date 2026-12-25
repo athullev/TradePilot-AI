@@ -40,8 +40,8 @@ It is independent of the Elliott Wave scan-state store (`ew_instruments`, which 
 | `provenance` | Source call, sync ID, observation time, fields reported and fields missing |
 | `selection_status` | `IN_MARKET_WATCH`, `DISCOVERED_NOT_SELECTED` (hidden: metadata recorded, never selected) or `VISIBILITY_UNKNOWN` |
 | `symbol_tradeable` | From `trade_mode` at symbol level only. `account_permission` is `NOT_CHECKED` (it needs the separate demo account). |
-| `sessions` | `UNVERIFIED`: session times are not exposed by the MetaTrader5 Python API, and will be inferred per symbol from bars in Slice 2 |
-| `timeframes`, `data_availability`, `data_quality` | Target M1, M5, M15, H1, H4, D1. All `NOT_CHECKED` / `NOT_ASSESSED` until Slice 2. |
+| `sessions` | `UNVERIFIED` until the data engine profiles the instrument's own H1 bars (`OBSERVED`, with recurring break slots). The MetaTrader5 Python API does not expose session times. |
+| `timeframes`, `data_availability`, `data_quality` | Target M1, M5, M15, M30, H1, H4, D1. Initially `NOT_CHECKED` / `NOT_ASSESSED`; updated by the Slice 2 data engine (`record_data_status`), which never changes classification, contract or flags. |
 | `active`, `status_reason`, `first_seen_at`, `last_seen_at`, `last_metadata_update`, `removed_at` | Lifecycle |
 | `analysis_enabled`, `paper_enabled`, `demo_execution_enabled` | Flags (below) |
 
@@ -99,6 +99,6 @@ Safeguards:
 
 1. Only exercised on synthetic metadata. Alpari's real group names and metadata are unknown until the approved analysis machine runs discovery. A crypto group named in a way that does not match `CRYPTO_GROUP` would appear as `PROBABLE` (or not at all, if it has no crypto wording) and need review.
 2. Base asset is often `UNVERIFIED` because the broker reports USD/USD.
-3. Sessions, timeframes, data availability and quality are placeholders until Slice 2.
+3. Sessions, timeframes, data availability and quality are filled by the data engine (`docs/crypto/CRYPTO_DATA_ENGINE.md`); they stay placeholders for instruments it does not collect.
 4. "Currently tradeable" is symbol-level only. Account permission is checked in the demo-execution phase on the demo account.
 5. The registry is populated only when the Elliott scanner runs discovery. There is no standalone refresh, by design: one discovery pass.

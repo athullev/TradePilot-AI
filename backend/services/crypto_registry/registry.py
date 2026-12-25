@@ -33,7 +33,7 @@ from . import store
 from .classification import (CONFIRMED, PROBABLE, STATUSES, TRADE_MODE_NAMES, assets, classify)
 
 NAMESPACE_ENV_VAR = "TRADEPILOT_CRYPTO_REGISTRY_NAMESPACE"
-TARGET_TIMEFRAMES = ("M1", "M5", "M15", "H1", "H4", "D1")
+TARGET_TIMEFRAMES = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
 IN_MARKET_WATCH, DISCOVERED_NOT_SELECTED, VISIBILITY_UNKNOWN = (
     "IN_MARKET_WATCH", "DISCOVERED_NOT_SELECTED", "VISIBILITY_UNKNOWN")
 DEMO_LOCK = ("Locked off: demo execution does not exist in this phase, requires the separate demo account and "
@@ -349,3 +349,26 @@ def set_flags(iid: str, analysis: Optional[bool] = None, paper: Optional[bool] =
                             {"flag": f"{flag}_enabled", "from": row[f"{flag}_enabled"], "to": bool(value),
                              "actor": actor}, None, at)
     return get_instrument(iid)  # type: ignore[return-value]
+
+
+# ---------------- data status (written by the crypto data engine, Slice 2) ----------------
+
+def record_data_status(iid: str, verified_timeframes: List[str], data_availability: Dict[str, Any],
+                       data_quality: Dict[str, Any], sessions: Optional[Dict[str, Any]] = None) -> bool:
+    """
+    Store the data engine's view of one instrument: verified timeframes, per-timeframe availability,
+    quality, and (when profiled) observed sessions. Never changes classification, contract, flags or
+    lifecycle. Returns False for an unknown instrument.
+    """
+    with store.connect() as conn:
+        raw = conn.execute("SELECT timeframes, sessions FROM cr_instruments WHERE instrument_id = ?", (iid,)).fetchone()
+        if raw is None:
+            return False
+        timeframes = json.loads(raw["timeframes"])
+        timeframes["target"] = list(TARGET_TIMEFRAMES)
+        timeframes["verified"] = [tf for tf in TARGET_TIMEFRAMES if tf in verified_timeframes]
+        new_sessions = sessions if sessions is not None else json.loads(raw["sessions"])
+        conn.execute("UPDATE cr_instruments SET timeframes = ?, data_availability = ?, data_quality = ?, sessions = ? "
+                     "WHERE instrument_id = ?", (store.dumps(timeframes), store.dumps(data_availability),
+                                                 store.dumps(data_quality), store.dumps(new_sessions), iid))
+    return True

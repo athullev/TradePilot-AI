@@ -166,7 +166,7 @@ def test_sessions_timeframes_availability_and_quality_are_honestly_unknown():
     registry.sync_discovery(discovery(sym("BITCOIN")))
     i = by_symbol()["BITCOIN"]
     assert i["sessions"]["status"] == "UNVERIFIED"
-    assert i["timeframes"] == {"target": ["M1", "M5", "M15", "H1", "H4", "D1"], "verified": []}
+    assert i["timeframes"] == {"target": ["M1", "M5", "M15", "M30", "H1", "H4", "D1"], "verified": []}
     assert set(i["data_availability"].values()) == {"NOT_CHECKED"}
     assert i["data_quality"] == {"status": "NOT_ASSESSED"}
 
