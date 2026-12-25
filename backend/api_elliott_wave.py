@@ -68,6 +68,7 @@ def status() -> Dict[str, Any]:
     return {"mode": MODE, "engine_version": ENGINE_VERSION, "feature_enabled": True,
             "scanner_enabled": scanner.scanner_enabled(), "scanner": sc.progress, "mt5": mt5,
             "symbol_select_allowed": sc.port.allow_symbol_select, "manifests": manifest_digests(),
+            "broker_clock": (lambda c: c.describe() if c is not None else None)(getattr(sc.port, "broker_clock", None)),
             "rulebook_problems": verify_rulebook(), "config": sc.config.as_dict(),
             "order_functions": "none (read-only port; order_send/order_check/positions_get/orders_get are blocked)"}
 

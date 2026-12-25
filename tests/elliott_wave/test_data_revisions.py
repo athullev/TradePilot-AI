@@ -12,7 +12,7 @@ from services.elliott_wave.mt5_port import ReadOnlyMT5Port
 from services.elliott_wave.scanner import Scanner, ScannerConfig
 from services.mt5_gateway import MT5Gateway
 
-from fake_mt5 import FakeMT5
+from fake_mt5 import SERVER_OFFSET_HOURS, FakeMT5
 from synthetic import bars_through, nested_impulse
 
 H1 = 16385
@@ -21,7 +21,9 @@ KEY = "MT5|EURUSD|H1|BID"
 
 def _load(fake, n_drop=0):
     bars = bars_through(nested_impulse(100, 200, 2) + [170, 185, 150], bars_per_leg=6, seed=1, tick=0.01)
-    end = (int(time.time()) // 3600) * 3600
+    # Bars on the fake terminal's SERVER clock (UTC + SERVER_OFFSET_HOURS), ending a few hours before
+    # the fake's latest tick so that every loaded and appended bar is genuinely complete.
+    end = ((int(time.time()) + SERVER_OFFSET_HOURS * 3600) // 3600) * 3600 - 4 * 3600
     start = end - (len(bars) - 1) * 3600
     rows = [(start + i * 3600, b.open, b.high, b.low, b.close, 100) for i, b in enumerate(bars)]
     fake.set_rates("EURUSD", H1, rows[: len(rows) - n_drop] if n_drop else rows)

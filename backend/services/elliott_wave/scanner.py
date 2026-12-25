@@ -314,13 +314,19 @@ class Scanner:
             return {"symbol": symbol, "state": "SELECTION_REQUIRED",
                     "reason": TRANSITIONS["SELECTION_REQUIRED"] + " No history was requested.",
                     "timeframes": {tf: "SELECTION_REQUIRED" for tf in tfs}}
+        # One quote per symbol, before history: its server time decides bar completion and data lag
+        # on the broker's own clock (Phase 3), independent of the UTC offset.
+        quote = self.port.quote(symbol)
+        if (quote.get("error") or {}).get("class") in TERMINAL_BACKOFF_CLASSES:
+            raise TerminalBackoff(quote["error"])
+        server_now = quote.get("server_time") if quote.get("available") else None
         for tf in tfs:
             key = stream_key(cfg, symbol, tf)
             prev_stream = store.get_stream(key) or {}
             if prev_stream.get("state") == "QUARANTINED":
                 per_tf[tf] = "QUARANTINED"   # held until an operator releases it; no terminal call
                 continue
-            result = self.port.rates(symbol, tf, cfg.history_bars)
+            result = self._rates(symbol, tf, server_now)
             if result.error is not None and not result.bars and result.error.get("class") in TERMINAL_BACKOFF_CLASSES:
                 retries = (prev_stream.get("retry_count") or 0) + 1
                 store.upsert_stream(key, symbol, tf, state="WAITING_FOR_HISTORY",
@@ -351,7 +357,9 @@ class Scanner:
                                     next_due_at=self.clock() + min(3600, 60 * 2 ** min(retries, 6)))
                 per_tf[tf] = state
                 continue
-            q = quality_report(result, now=self.clock())
+            last_t = result.bars[-1].time if result.bars else None
+            advanced = None if prev_stream.get("last_bar") is None else last_t != prev_stream.get("last_bar")
+            q = quality_report(result, now=self.clock(), advanced=advanced)
             gap = q.get("last_gap")
             if gap and prev_stream.get("last_bar") is not None and gap["to"] > prev_stream["last_bar"]:
                 self._run_health["new_gaps"].append(f"{symbol} {tf} ({gap['missing_bars']} bar(s))")
@@ -405,7 +413,6 @@ class Scanner:
             published[tf] = snap
             per_tf[tf] = "ANALYSED"
         if "ANALYSED" in per_tf.values():
-            quote = self.port.quote(symbol)
             if not quote.get("available"):
                 return {"symbol": symbol, "state": "NO_LIVE_QUOTE", "reason": TRANSITIONS["NO_LIVE_QUOTE"],
                         "timeframes": per_tf}
@@ -431,6 +438,14 @@ class Scanner:
                     "timeframes": per_tf}
         return {"symbol": symbol, "state": "WAITING_FOR_HISTORY", "reason": TRANSITIONS["WAITING_FOR_HISTORY"],
                 "timeframes": per_tf}
+
+    def _rates(self, symbol: str, tf: str, server_now: Optional[float]):
+        if server_now is None:
+            return self.port.rates(symbol, tf, self.config.history_bars)
+        try:
+            return self.port.rates(symbol, tf, self.config.history_bars, server_now=server_now)
+        except TypeError:   # a port without server-clock support (legacy fakes)
+            return self.port.rates(symbol, tf, self.config.history_bars)
 
     def _quarantine(self, key: str, symbol: str, tf: str, reason: str) -> None:
         store.upsert_stream(key, symbol, tf, state="QUARANTINED", reason=reason, next_due_at=self.clock() + 3600)

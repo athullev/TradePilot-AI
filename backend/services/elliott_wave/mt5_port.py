@@ -24,6 +24,7 @@ import time as _time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .broker_time import BrokerClock, bar_complete, classify_freshness, clock_from_env
 from .mt5_isolation import IsolationError
 from .records import Bar
 
@@ -158,11 +159,19 @@ class RatesResult:
     time_basis: str
     error: Optional[Dict[str, Any]] = None
     duplicates_collapsed: int = 0   # identical repeated rows collapsed by timestamp (F-T06)
+    out_of_order: int = 0           # rows that arrived out of time order (sorted, reported)
+    misaligned: int = 0             # bar opens not aligned to the timeframe on the server clock
+    dst_flags: Optional[Dict[str, int]] = None   # ambiguous / nonexistent server wall times (IANA clocks)
+    server_now: Optional[float] = None           # latest tick time on the server clock, if supplied
+    last_server_open: Optional[int] = None       # latest COMPLETED bar open on the server clock
+    broker_clock: Optional[BrokerClock] = None
 
 
 class ReadOnlyMT5Port:
-    def __init__(self, gateway: Any = None, allow_symbol_select: Optional[bool] = None, clock=_time.time):
+    def __init__(self, gateway: Any = None, allow_symbol_select: Optional[bool] = None, clock=_time.time,
+                 broker_clock: Optional[BrokerClock] = None):
         self._gateway = gateway
+        self._broker_clock = broker_clock
         self.allow_symbol_select = (_flag("TRADEPILOT_ELLIOTT_ALLOW_SYMBOL_SELECT", False)
                                     if allow_symbol_select is None else allow_symbol_select)
         self.clock = clock
@@ -178,6 +187,12 @@ class ReadOnlyMT5Port:
                 shared = shared_gateway()
             self._gateway = shared
         return self._gateway
+
+    @property
+    def broker_clock(self) -> BrokerClock:
+        if self._broker_clock is None:
+            return clock_from_env(getattr(self.gateway, "offset_hours", None))
+        return self._broker_clock
 
     def isolation_health(self) -> Optional[Dict[str, Any]]:
         health = getattr(self._gateway, "health", None)
@@ -293,12 +308,13 @@ class ReadOnlyMT5Port:
     # ---------------- history ----------------
 
     def _to_utc(self, server_seconds: float) -> Optional[float]:
-        offset = getattr(self.gateway, "offset_hours", None)
-        if offset is None:
-            return None
-        return float(server_seconds) - float(offset) * 3600.0
+        return self.broker_clock.to_utc(server_seconds)
 
-    def rates(self, symbol: str, timeframe: str, count: int) -> RatesResult:
+    def rates(self, symbol: str, timeframe: str, count: int, server_now: Optional[float] = None) -> RatesResult:
+        """
+        ``server_now`` is the latest tick time on the server clock. When it shows that the last
+        returned bar has closed, that bar is complete; otherwise it is treated as forming (spec C6).
+        """
         tf = self.resolve_timeframe(timeframe)
         if not tf["supported"]:
             return RatesResult(symbol, timeframe, [], None, count, 0, "NONE",
@@ -311,16 +327,30 @@ class ReadOnlyMT5Port:
             return RatesResult(symbol, timeframe, [], None, count, 0, "NONE", self.last_error())
         names = raw.dtype.names if hasattr(raw, "dtype") else tuple(raw[0].keys())
         seconds = TIMEFRAME_SECONDS[timeframe]
-        offset_known = getattr(self.gateway, "offset_hours", None) is not None
-        basis = "UTC" if offset_known else "BROKER_SERVER_CLOCK"
-        rows = []
+        clock = self.broker_clock
+        offset_known = clock.known
+        basis = clock.basis
+        rows, server_times, dst = [], [], {"ambiguous": 0, "nonexistent": 0}
         for row in raw:
             get = (lambda k: row[k].item() if hasattr(row[k], "item") else row[k])
-            t = int(get("time"))
-            t = int(self._to_utc(t)) if offset_known else t
+            server_t = int(get("time"))
+            server_times.append(server_t)
+            if offset_known:
+                utc, flags = clock.convert(server_t)
+                for k in flags:
+                    dst[k] += 1
+                t = int(utc)
+                # The close is converted from the SERVER close time, so a bar spanning a DST change
+                # gets its true UTC close (never utc_open + seconds).
+                close_utc = int(clock.to_utc(server_t + seconds))
+            else:
+                t, close_utc = server_t, server_t + seconds
             rows.append((t, float(get("open")), float(get("high")), float(get("low")), float(get("close")),
                          int(get("tick_volume")), int(get("spread")) if "spread" in names else None,
-                         int(get("real_volume")) if "real_volume" in names and get("real_volume") else None))
+                         int(get("real_volume")) if "real_volume" in names and get("real_volume") else None,
+                         close_utc, server_t))
+        out_of_order = sum(1 for a, b in zip(server_times, server_times[1:]) if b < a)
+        misaligned = 0 if timeframe in ("W1", "MN1") else sum(1 for st in server_times if st % min(seconds, 86400))
         rows.sort(key=lambda r: r[0])
         # F-T06: "Reject contradictory duplicates. Collapse identical repeats by key only within
         # the same revision." Rows sharing a timestamp must agree on OHLC.
@@ -340,11 +370,15 @@ class ReadOnlyMT5Port:
         rows = [dedup[t] for t in sorted(dedup)]
         bars = [Bar(index=i, time=r[0], open=r[1], high=r[2], low=r[3], close=r[4], tick_volume=r[5],
                     spread_points=r[6], real_volume=r[7],
-                    available_at=r[0] + seconds if timeframe != "MN1" else None, final=True)
+                    available_at=r[8] if timeframe != "MN1" else None, final=True)
                 for i, r in enumerate(rows)]
-        # The last bar returned by copy_rates_from_pos(pos=0) is the current bar: treat it as forming.
+        server_open = {i: r[9] for i, r in enumerate(rows)}
+        # The last bar returned by copy_rates_from_pos(pos=0) is the current bar unless the server
+        # clock (latest tick) shows it has closed; an unknown tick time keeps it forming.
         forming = None
-        if bars:
+        last_complete = bool(bars) and timeframe != "MN1" and bar_complete(server_open[len(bars) - 1], seconds,
+                                                                            server_now)
+        if bars and not last_complete:
             last = bars.pop()
             forming = Bar(index=last.index, time=last.time, open=last.open, high=last.high, low=last.low,
                           close=last.close, tick_volume=last.tick_volume, spread_points=last.spread_points,
@@ -358,8 +392,11 @@ class ReadOnlyMT5Port:
                                  tick_volume=b.tick_volume, spread_points=b.spread_points,
                                  real_volume=b.real_volume, available_at=nxt, final=nxt is not None))
             bars = [b for b in fixed if b.final]
+        last_open = server_open.get(bars[-1].index) if bars else None
         return RatesResult(symbol, timeframe, bars, forming, count, len(rows), basis,
-                           duplicates_collapsed=collapsed)
+                           duplicates_collapsed=collapsed, out_of_order=out_of_order, misaligned=misaligned,
+                           dst_flags={k: v for k, v in dst.items() if v} or None, server_now=server_now,
+                           last_server_open=last_open, broker_clock=clock)
 
 
 def package_version() -> Dict[str, Any]:
@@ -389,8 +426,12 @@ def _is_weekend_closure(start: int, end: int, seconds: int) -> bool:
     return True
 
 
-def quality_report(result: RatesResult, now: Optional[float] = None) -> Dict[str, Any]:
-    """Requested vs received history, gaps, staleness. Gaps on closed markets are reported, not judged."""
+def quality_report(result: RatesResult, now: Optional[float] = None, advanced: Optional[bool] = None) -> Dict[str, Any]:
+    """
+    Requested vs received history, gaps, integrity counters and freshness (Phase 3). Gaps on closed
+    markets are reported, not judged. ``now`` is the host UTC clock; ``advanced`` says whether the
+    stream's last completed bar moved since the previous pass.
+    """
     bars = result.bars
     seconds = TIMEFRAME_SECONDS.get(result.timeframe, 0)
     gaps, closures = [], 0
@@ -404,7 +445,13 @@ def quality_report(result: RatesResult, now: Optional[float] = None) -> Dict[str
     last = bars[-1].time if bars else None
     stale = None
     freshness = "NOT_CHECKED"
-    if result.time_basis != "UTC":
+    detail: Dict[str, Any] = {"lag_bars": None, "quote_age_seconds": None}
+    if result.server_now is not None and result.last_server_open is not None:
+        # Offset-free lag against the latest tick; quote age only when the offset is known.
+        detail = classify_freshness(result.last_server_open, seconds, result.server_now,
+                                    result.broker_clock or BrokerClock(), now, advanced)
+        freshness, stale = detail["freshness"], detail["stale"]
+    elif result.time_basis != "UTC":
         # Bar times are broker-server clock with an unknown UTC offset (spec E3): comparing them
         # with the host UTC clock would be biased by the offset, so staleness is not judged.
         freshness = "UNKNOWN_OFFSET"
@@ -418,4 +465,8 @@ def quality_report(result: RatesResult, now: Optional[float] = None) -> Dict[str
             "invalid_ohlc": bad, "clean_ratio": (1 - bad / len(bars)) if bars else None,
             "coverage": (len(bars) / result.requested) if result.requested else None,
             "stale": stale, "freshness": freshness, "time_basis": result.time_basis,
+            "lag_bars": detail.get("lag_bars"), "quote_age_seconds": detail.get("quote_age_seconds"),
+            "out_of_order": result.out_of_order, "misaligned": result.misaligned,
+            "dst_flags": result.dst_flags, "duplicates_collapsed": result.duplicates_collapsed,
+            "broker_clock": (result.broker_clock or BrokerClock()).describe(),
             "terminal_limited": result.received < result.requested}
