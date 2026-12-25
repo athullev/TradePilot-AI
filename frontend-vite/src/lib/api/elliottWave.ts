@@ -107,11 +107,31 @@ export interface EwCandidate {
   labels: EwLabel[];
   next_labels: string[];
   findings: EwFinding[];
-  children: ({ status: string; observed_legs: number | null; witnesses?: string[] } | null)[];
+  children: ({ status: string; observed_legs: number | null; witnesses?: string[]; disputed?: string[] } | null)[];
   invalidations: { rule_id: string; level: number | null; side: string; comparator: string; reason: string }[];
   rank: { score: number | null; coverage: number | null; observed: number | null; verified_constraints?: number };
   knowledge_index: number;
   pages: string;
+  disputed_alternatives?: string[];
+  unranked?: boolean;
+  degree?: { scale: string; relative_ordinal: number | null; absolute_degree: null; note: string };
+  research_setup?: { outcome: string; reason: string; mode: string; branch?: string | null } | null;
+  channel_breaks?: { channel_id: string; construction: string; events: { type: string; side: string; index: number }[] }[];
+}
+
+/**
+ * Every source-conflict tag attached to a count (template-level alternatives and children
+ * supported only by a disputed interpretation). A non-empty list means the count is a
+ * disputed interpretation: unranked and never a valid confirmed count.
+ */
+export function disputedTags(c: Pick<EwCandidate, 'disputed_alternatives' | 'children'>): string[] {
+  const tags = [...(c.disputed_alternatives ?? [])];
+  for (const ch of c.children ?? []) for (const t of ch?.disputed ?? []) tags.push(t);
+  return Array.from(new Set(tags));
+}
+
+export function isDisputedInterpretation(c: Pick<EwCandidate, 'certainty' | 'disputed_alternatives' | 'children' | 'unranked'>): boolean {
+  return c.certainty === 'DISPUTED' || Boolean(c.unranked) || disputedTags(c).length > 0;
 }
 
 export interface EwZone { evidence_id: string; row: string; ratio: string; low: string; high: string; target_raw: string; target_display: string }

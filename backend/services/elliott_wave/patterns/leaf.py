@@ -208,15 +208,22 @@ def _compress_extension(prices, times, paths, slot: int, k: int):
 def child_evidence(required: str, sub_prices: Optional[Sequence[int]], sub_times: Optional[Sequence[int]],
                    sub_paths: Optional[Sequence[Range]], role: Optional[str], registry, predicates, witness,
                    tick: float = 1.0, pivot_ids: Sequence[str] = (), witness_by_role=None,
-                   detail: str = "") -> ChildEvidence:
+                   detail: str = "", kinds_cache: Optional[Dict] = None) -> ChildEvidence:
     if sub_prices is None:
         return ChildEvidence(required, ChildStatus.PENDING, None, (), detail or "No finer resolution available.")
     n = len(sub_prices) - 1
     if n == 1:
         return ChildEvidence(required, ChildStatus.PENDING, 1, (),
                              "Single primitive swing: internal kind not observable at this depth.", tuple(pivot_ids))
-    kinds, disputed_kinds, tags, notes = witnessed_kinds_detailed(sub_prices, sub_times, sub_paths, role, registry,
-                                                                  predicates, witness, tick, witness_by_role)
+    key = (tuple(sub_prices), tuple(sub_times), tuple(sub_paths), role, tick)
+    hit = kinds_cache.get(key) if kinds_cache is not None else None
+    if hit is None:
+        # Witnessed kinds depend on the path and the bound role only, not on the required kind.
+        hit = witnessed_kinds_detailed(sub_prices, sub_times, sub_paths, role, registry, predicates, witness, tick,
+                                       witness_by_role)
+        if kinds_cache is not None:
+            kinds_cache[key] = hit
+    kinds, disputed_kinds, tags, notes = hit
     kinds_t = tuple(sorted(kinds))
     ok = bool(kinds) and _kind_satisfies(required, kinds_t, n)
     if not ok and disputed_kinds and _kind_satisfies(required, tuple(sorted(disputed_kinds)), n):

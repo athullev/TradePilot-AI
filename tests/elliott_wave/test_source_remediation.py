@@ -508,3 +508,19 @@ def test_def12_thirteen_wave_extension_is_motive():
 def test_def12_thirteen_wave_with_overlap_is_not_motive():
     bad = EXT13[:12] + (108, 180)  # outer wave 4 enters wave-1 territory (p12 "cannot overlap")
     assert "I" not in kinds(bad, "3")
+
+
+# ====================================================================== DEF-17 memoisation is result-neutral
+
+@pytest.mark.parametrize("prof", ["C", "M"])
+def test_def17_kinds_cache_never_changes_child_evidence(prof):
+    reg, pred, wit, wbr = PROFILES[prof]
+    cache = {}
+    for path in (D1, TRI, PAR, OV, TOUCH, CLR, TRIE, EXT13):
+        for role in ("1", "3", "4", "5", "A", "B", "C", "Y"):
+            for required in ("I", "R", "T", "ZZ"):
+                args = (required, list(path), list(range(len(path))), _env(path), role, reg, pred, wit, 1.0, (), wbr)
+                fresh = child_evidence(*args)
+                cached = child_evidence(*args, kinds_cache=cache)
+                again = child_evidence(*args, kinds_cache=cache)
+                assert fresh.as_dict() == cached.as_dict() == again.as_dict()

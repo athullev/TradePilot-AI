@@ -33,6 +33,20 @@ export default defineConfig(() => {
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          // Vendor groups only; application behaviour is unchanged.
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+              { name: 'vendor-recharts', test: /node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor)[\\/]/ },
+              { name: 'vendor-lightweight-charts', test: /node_modules[\\/](lightweight-charts|fancy-canvas)[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {

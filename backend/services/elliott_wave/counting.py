@@ -139,6 +139,8 @@ class Counter:
         self._child_cache: Dict[Tuple, Any] = {}
         self.known_at: Dict[str, int] = {}
         self._finer_by_id: Dict[str, Pivot] = {}
+        self._kinds_cache: Dict[Tuple, Any] = {}
+        self._prior_cache: Dict[Tuple, Any] = {}
 
     def _children(self, template: Template, chain: Sequence[Pivot], start: int, observed: int,
                   finer: Optional[Sequence[Pivot]]) -> List[ChildEvidence]:
@@ -162,7 +164,7 @@ class Counter:
                     prices, times, paths, ids = sub
                     hit = child_evidence(required, prices, times, paths, role, self.spec.registry,
                                          self.spec.predicates, self.spec.witness, self.bars.tick, ids,
-                                         self.spec.witness_by_role)
+                                         self.spec.witness_by_role, kinds_cache=self._kinds_cache)
                 self._child_cache[key] = hit
             out.append(hit)
         return out
@@ -182,6 +184,7 @@ class Counter:
         for p in list(chain_all) + list(finer or ()):
             self.known_at[p.id] = p.known_at_index
         self._finer_by_id = {p.id: p for p in list(chain_all) + list(finer or ())}
+        self._kinds_cache, self._prior_cache = {}, {}  # memoisation within one pass only
         truncated = len(chain_all) > self.budget.max_pivots
         chain = list(chain_all[-self.budget.max_pivots:])
         last = len(chain) - 1
@@ -316,11 +319,20 @@ class Counter:
         when they pass this profile's own impulse outer gates. All pivots precede the
         correction, so no future data is read. Evidence only; never affects eligibility.
         """
-        base_id = "C01" if "C01" in self.spec.registry else "MB_IMPULSE"
-        base = self.spec.registry.get(base_id)
-        if base is None or start < 5:
+        if start < 5:
             return None
         piv = chain[start - 5:start + 1]
+        key = tuple(p.id for p in piv)
+        if key in self._prior_cache:
+            return self._prior_cache[key]
+        self._prior_cache[key] = result = self._prior_impulse_uncached(piv)
+        return result
+
+    def _prior_impulse_uncached(self, piv: Sequence[Pivot]) -> Optional[Dict[str, Any]]:
+        base_id = "C01" if "C01" in self.spec.registry else "MB_IMPULSE"
+        base = self.spec.registry.get(base_id)
+        if base is None:
+            return None
         try:
             g = Geometry(prices=tuple(p.price_ticks for p in piv), times=tuple(p.index for p in piv),
                          paths=tuple(self.bars.envelope(a.index, b.index) for a, b in zip(piv, piv[1:])),

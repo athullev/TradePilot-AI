@@ -175,7 +175,8 @@ def _fifth_excess(g: Geometry, template: Template) -> Finding:
     excess = g.q(5) - g.q(3)
     l5 = g.L(5)
     tau = max(Fraction(NEAR_MISS_K_TICKS), NEAR_MISS_DELTA_R * l5)
-    near = Fraction(excess) <= tau
+    # integer form of excess <= max(k, dr*L5) with dr = 2/100
+    near = excess <= NEAR_MISS_K_TICKS or 100 * excess <= 2 * l5
     return Finding("OBS_FIFTH_EXCESS", "E", Decision.NOT_APPLICABLE,
                    {"excess_ticks": excess, "L5": l5, "excess_over_L5": f"{excess}/{l5}",
                     "tolerance_ticks": str(tau), "near_miss_candidate": near},

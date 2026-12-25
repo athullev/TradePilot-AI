@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { TerminalShell } from './components/layout/TerminalShell';
 import { DEFAULT_API_CONFIG, normaliseDataMode, setRuntimeApiConfig } from './lib/api/config';
 import { MOCK_ALERTS } from './lib/api/mockData';
@@ -26,7 +26,8 @@ import { PaperTradingPage } from './pages/PaperTradingPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TradeMonitorPage } from './pages/TradeMonitorPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
-import { ElliottWavePage } from './pages/ElliottWavePage';
+// Loaded on demand: keeps the Elliott Wave analysis UI out of the initial bundle.
+const ElliottWavePage = lazy(() => import('./pages/ElliottWavePage').then((m) => ({ default: m.ElliottWavePage })));
 
 const SETTINGS_STORAGE_KEY = 'tradepilot_settings_v1';
 
@@ -132,7 +133,11 @@ export default function App() {
       case 'order-flow':
         return <OrderFlowPage />;
       case 'elliott-wave':
-        return <ElliottWavePage />;
+        return (
+          <Suspense fallback={<p className="p-4 text-xs text-[#9A958B]">Loading Elliott Wave analysis…</p>}>
+            <ElliottWavePage />
+          </Suspense>
+        );
       case 'alerts':
         return (
           <AlertsPage

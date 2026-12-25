@@ -11,6 +11,7 @@ import {
   EW_ALERT_CATEGORIES,
   EW_TIMEFRAMES,
   decisionCounts,
+  disputedTags,
   directionText,
   ewActions,
   fmtLevel,
@@ -18,6 +19,7 @@ import {
   fmtUtc,
   freshness,
   horizonText,
+  isDisputedInterpretation,
   profileLabel,
   scaleY,
   stateGroup,
@@ -275,8 +277,14 @@ function WaveChart({ snap, candidate }: { snap: EwSnapshot; candidate: EwCandida
 
 function CandidateDetail({ c }: { c: EwCandidate }) {
   const counts = decisionCounts(c.findings);
+  const tags = disputedTags(c);
   return (
     <div className="space-y-2">
+      {isDisputedInterpretation(c) && (
+        <p role="note" className="rounded border border-[#6B4A2A] bg-[#2A1E12] px-2 py-1 text-xs text-[#F2B279]">
+          Disputed interpretation: unranked and not a valid confirmed count.{tags.length > 0 ? ` Source conflicts: ${tags.join(', ')}.` : ''}
+        </p>
+      )}
       <p className="text-sm text-[#F1EFEA]">{c.template} {c.name} · scale {c.scale} · stage {c.stage}/{c.expected_legs} · {c.lifecycle} · {c.certainty}</p>
       <p className="text-xs text-[#9A958B]">Pass {counts.PASS} · Fail {counts.FAIL} · Pending {counts.PENDING} · Disputed {counts.DISPUTED} · Source pages {c.pages}</p>
       <div className="overflow-x-auto">
@@ -293,7 +301,11 @@ function CandidateDetail({ c }: { c: EwCandidate }) {
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-[#9A958B]">Children: {c.children.map((ch, k) => `${c.labels[k + 1]?.label ?? k + 1}=${ch ? ch.status : 'n/a'}`).join(' · ')}</p>
+      <p className="text-xs text-[#9A958B]">Children: {c.children.map((ch, k) => `${c.labels[k + 1]?.label ?? k + 1}=${ch ? ch.status : 'n/a'}${ch?.disputed?.length ? ' (disputed)' : ''}`).join(' · ')}</p>
+      {c.degree && <p className="text-xs text-[#8F8A80]">Degree: relative scale {c.degree.scale} (ordinal {c.degree.relative_ordinal ?? '—'}); absolute Elliott degree not inferred.</p>}
+      {c.research_setup && (
+        <p className="text-xs text-[#8F8A80]">Research setup (simulation only, no order): {c.research_setup.outcome} · {c.research_setup.reason}</p>
+      )}
       {c.invalidations.filter((i) => i.level !== null).length > 0 && (
         <p className="text-xs text-[#F2B279]">Invalidation: {c.invalidations.filter((i) => i.level !== null).map((i) => `${i.rule_id} ${i.side} ${i.level}`).join('; ')}</p>
       )}
@@ -342,6 +354,16 @@ function AnalysisView({ symbol, timeframe, profile, setTimeframe }: { symbol: st
             )}
             {current ? <CandidateDetail c={current} /> : <p className="text-xs text-[#9A958B]">{prof.status_reason}</p>}
           </div>
+          {prof.disputed && prof.disputed.length > 0 && (
+            <div className="surface-panel rounded-xl p-4" aria-label="Disputed interpretations">
+              <p className="mb-2 text-xs text-[#F2B279]">Disputed interpretations (unranked; not valid counts)</p>
+              <ul className="space-y-1 text-xs text-[#B5B0A6]">
+                {prof.disputed.slice(0, 10).map((d) => (
+                  <li key={d.id}>{d.template} {d.name} · scale {d.scale} · stage {d.stage}/{d.expected_legs} · {disputedTags(d).join(', ') || d.certainty}</li>
+                ))}
+              </ul>
+            </div>
+          )}
           <div className="surface-panel rounded-xl p-4">
             <p className="mb-2 text-xs text-[#C9A65C]">Profile comparison (pairs only; never merged)</p>
             <ul className="space-y-1 text-xs text-[#B5B0A6]">

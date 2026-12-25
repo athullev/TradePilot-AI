@@ -71,3 +71,17 @@ test('decision counts and chart scaling', () => {
   assert.equal(scaleY(200, 100, 200, 116), 8);
   assert.ok(Number.isFinite(scaleY(5, 5, 5, 100)));
 });
+
+test('disputed interpretations are flagged and never presented as valid counts', async () => {
+  const { disputedTags, isDisputedInterpretation } = await import('./elliottWave');
+  const triangleY = {
+    certainty: 'DISPUTED', unranked: true, disputed_alternatives: [],
+    children: [{ status: 'VERIFIED', observed_legs: 3 }, null,
+      { status: 'UNCERTAIN', observed_legs: 5, disputed: ['C13:TRI:DISPUTED_TERMINAL_COMBINATION_TRIANGLE'] }],
+  };
+  assert.deepEqual(disputedTags(triangleY), ['C13:TRI:DISPUTED_TERMINAL_COMBINATION_TRIANGLE']);
+  assert.equal(isDisputedInterpretation(triangleY), true);
+  const valid = { certainty: 'VERIFIED_TO_DEPTH', unranked: false, disputed_alternatives: [], children: [] };
+  assert.equal(isDisputedInterpretation(valid), false);
+  assert.equal(isDisputedInterpretation({ ...valid, disputed_alternatives: ['ROLE12:DISPUTED_OBSERVED_TERMINAL_VARIANT'] }), true);
+});
