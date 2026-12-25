@@ -35,4 +35,4 @@ def test_module_never_imports_or_calls_execution(path):
 
 def test_boundary_covers_the_new_phase_modules():
     names = {p.name for p in MODULES}
-    assert {"mt5_isolation.py", "broker_time.py", "run_scanner.py"} <= names
+    assert {"mt5_isolation.py", "broker_time.py", "run_scanner.py", "controlled_validation.py"} <= names

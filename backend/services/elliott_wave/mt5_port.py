@@ -239,7 +239,10 @@ class ReadOnlyMT5Port:
             return {"state": "DISCONNECTED", "error": self.last_error(),
                     "note": "Waiting for the application's MT5 connection; this port never initializes a terminal."}
         d = _as_dict(info)
+        # trade_allowed / tradeapi_disabled are reported (read-only) so an operator can see whether the
+        # terminal could trade; this port never changes them and has no order function.
         return {"state": "CONNECTED", "build": d.get("build"), "connected": d.get("connected"),
+                "trade_allowed": d.get("trade_allowed"), "tradeapi_disabled": d.get("tradeapi_disabled"),
                 "package": package_version(), "isolation": self.isolation_health()}
 
     def resolve_timeframe(self, name: str) -> Dict[str, Any]:
