@@ -54,6 +54,6 @@ Set-Location "C:\Users\Athul T V\TradePilot-AI-worktrees\elliott-wave-intelligen
 
 | Suite | Result |
 |---|---|
-| `test_terminal_path_isolation.py` (new: wrong path, missing, multiple, disconnected, launch race, wrong folder, re-attach, legacy, guard, shared override, probe gate) | 26 passed |
+| `test_terminal_path_isolation.py` (new: wrong path, missing, multiple, disconnected, launch race, wrong folder, re-attach, legacy, guard, shared override, probe gate) | 25 passed |
 | Targeted (path, probe, isolation, read-only boundary) | 124 passed |
 | Full repository | **1668 passed**, 0 failed |
