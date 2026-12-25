@@ -413,6 +413,7 @@ def quality_report(result: RatesResult, now: Optional[float] = None) -> Dict[str
         freshness = "STALE" if stale else "FRESH"
     return {"requested": result.requested, "received": result.received, "completed": len(bars),
             "first": bars[0].time if bars else None, "last": last, "gaps": len(gaps), "gap_sample": gaps[:10],
+            "last_gap": gaps[-1] if gaps else None,
             "weekend_closures": closures,
             "invalid_ohlc": bad, "clean_ratio": (1 - bad / len(bars)) if bars else None,
             "coverage": (len(bars) / result.requested) if result.requested else None,

@@ -9,6 +9,22 @@ idempotent. A cooldown per condition folds repeats into ``repeat_count``.
 Delivery uses a durable outbox drained into the application's existing
 notification service (kind ``elliott_wave``); failures are recorded and
 retried with backoff and never stop analysis or scanning.
+
+Alert quality (Phase 2):
+
+* **Baseline initialisation.** Events derived from a stream's FIRST snapshot (no previous
+  snapshot) describe conditions that already existed when scanning started, not changes. They are
+  stored with state ``BASELINE`` (auditable, queryable) and are not delivered or counted as unread.
+  Invalidation, data-health and coverage alerts are never baselined.
+* **Priority** 1 (act now: warnings and critical alerts on invalidation and data integrity),
+  2 (structural change: confirmation, completion, sustained channel break, scenario status,
+  research setup) or 3 (informational).
+* **Per-category cooldown**, folding repeats into ``repeat_count``, with escalation after repeats.
+* **Expiry.** Informational alerts expire after a timeframe-scaled lifetime (``EXPIRED``).
+  Invalidation and warning-level data alerts never expire automatically.
+* **Superseding.** When a count is invalidated, or a scenario is invalidated or expires, its earlier
+  active alerts become ``SUPERSEDED``.
+* **Audit.** Every state change is recorded in ``ew_alert_audit``. Alerts are never deleted.
 """
 
 from __future__ import annotations
@@ -20,18 +36,55 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from . import store
+from .mt5_port import TIMEFRAME_SECONDS
 
 CATEGORIES = ("PATTERN_FORMATION", "WAVE_CONFIRMATION", "INVALIDATION", "FIBONACCI_ZONE", "CHANNEL", "SCENARIO",
               "RESEARCH_SETUP", "DATA_HEALTH", "COVERAGE")
 SEVERITY_ORDER = {"info": 0, "success": 0, "warning": 1, "critical": 2}
-STATES = ("NEW", "READ", "ACKNOWLEDGED", "SNOOZED", "RESOLVED")
+STATES = ("NEW", "READ", "ACKNOWLEDGED", "SNOOZED", "RESOLVED", "BASELINE", "EXPIRED", "SUPERSEDED")
+ACTIVE_STATES = ("NEW", "READ", "ACKNOWLEDGED", "SNOOZED")
+NEVER_BASELINED = frozenset({"INVALIDATION", "DATA_HEALTH", "COVERAGE"})
 DEFAULT_PREFS = {"enabled": True, "min_severity": "info", "preview_enabled": True, "cooldown_seconds": 900,
                  "escalate_after_repeats": 3, "quiet_hours_utc": None, "categories": list(CATEGORIES),
-                 "zone_approach_fraction": 0.5}
+                 "zone_approach_fraction": 0.5, "baseline_first_scan": True,
+                 "category_cooldown_seconds": {"PATTERN_FORMATION": 86400, "SCENARIO": 86400,
+                                               "FIBONACCI_ZONE": 3600, "CHANNEL": 3600}}
+# Informational lifetime in bars of the alert's timeframe; data alerts without a timeframe use hours.
+TTL_BARS = {"PATTERN_FORMATION": 20, "WAVE_CONFIRMATION": 20, "SCENARIO": 20, "RESEARCH_SETUP": 20, "CHANNEL": 10,
+            "FIBONACCI_ZONE": 5}
+DATA_TTL_HOURS = 24
 MAX_ATTEMPTS = 5
 CHANNEL_EVENT_TEXT = {"WICK_EXCURSION": ("wick excursion", "Wick excursion"),
                       "SUSTAINED_BREAK": ("broken", "Sustained break"), "RE_ENTRY": ("re-entry", "Re-entry after break")}
 SETUP_END_TEXT = {"REJECT": "rejected", "CANCELLED": "cancelled", "EXPIRED": "expired"}
+
+
+def priority(event: Dict[str, Any]) -> int:
+    sev, cat = event["severity"], event["category"]
+    if sev == "critical" or (sev == "warning" and cat in ("INVALIDATION", "DATA_HEALTH", "COVERAGE", "SCENARIO")):
+        return 1
+    if cat in ("WAVE_CONFIRMATION", "RESEARCH_SETUP", "INVALIDATION") or sev == "warning" or \
+            (cat == "CHANNEL" and "broken" in event.get("title", "")) or \
+            (cat == "SCENARIO" and "status" in event.get("condition", "")):
+        return 2
+    return 3
+
+
+def expires_at(event: Dict[str, Any], now: datetime) -> Optional[str]:
+    cat, sev = event["category"], event["severity"]
+    if cat == "INVALIDATION" or sev in ("warning", "critical"):
+        return None                       # important alerts never expire automatically
+    seconds = TIMEFRAME_SECONDS.get(event.get("timeframe") or "", 0)
+    if event.get("preview") and seconds:
+        return (now + timedelta(seconds=seconds)).isoformat()
+    if cat in TTL_BARS and seconds:
+        return (now + timedelta(seconds=TTL_BARS[cat] * seconds)).isoformat()
+    return (now + timedelta(hours=DATA_TTL_HOURS)).isoformat()
+
+
+def _audit(c: Any, alert_id: int, from_state: Optional[str], to_state: str, reason: Optional[str] = None) -> None:
+    c.execute("INSERT INTO ew_alert_audit (alert_id, from_state, to_state, reason, at) VALUES (?,?,?,?,?)",
+              (alert_id, from_state, to_state, reason, store.utc_now()))
 
 
 def _h(*parts: Any) -> str:
@@ -196,6 +249,7 @@ def derive_events(prev: Optional[Dict[str, Any]], new: Dict[str, Any]) -> List[D
             if oid not in new_ids and oid in invalid_now:
                 inv = invalid_now[oid].get("invalidated_by") or {}
                 events.append(dict(base, category="INVALIDATION", severity="warning", profile=pname,
+                                   supersedes={"evidence": oid},
                                    condition_key=_h("INV", sym, tf, pname, oid),
                                    condition=f"Mandatory rule {inv.get('rule_id', '?')} breached",
                                    title=f"{sym} {tf}: {old['template']} {old['name']} invalidated",
@@ -213,6 +267,7 @@ def derive_events(prev: Optional[Dict[str, Any]], new: Dict[str, Any]) -> List[D
             elif o["status"] != s["status"]:
                 sev = "warning" if s["status"] in ("INVALIDATED", "EXPIRED") else "info"
                 events.append(dict(base, category="SCENARIO", severity=sev, profile=pname, scenario_id=s["scenario_id"],
+                                   supersedes={"scenario": s["scenario_id"]} if sev == "warning" else None,
                                    condition_key=_h("SCNST", s["scenario_id"], s["status"]),
                                    condition=f"Scenario status {o['status']} -> {s['status']}",
                                    title=f"{sym} {tf}: scenario {s['status'].lower()}", evidence=[s["count_id"]]))
@@ -240,6 +295,8 @@ def derive_events(prev: Optional[Dict[str, Any]], new: Dict[str, Any]) -> List[D
                                                evidence=[z["evidence_id"]]))
     for e in events:
         e.setdefault("message", e["condition"] + ". Analysis only; no order is implied.")
+        # Baseline: the stream's first snapshot describes pre-existing conditions, not changes.
+        e["baseline"] = prev is None and e["category"] not in NEVER_BASELINED
     return events
 
 
@@ -300,7 +357,11 @@ def emit(event: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any
     if _in_quiet(prefs, now) and event["severity"] != "critical":
         return {"emitted": False, "reason": "Quiet period."}
     alert_key = _h(event["condition_key"], event.get("snapshot_id"), int(bool(event.get("preview"))))
-    cutoff = (now - timedelta(seconds=int(prefs["cooldown_seconds"]))).isoformat()
+    cooldown = (prefs.get("category_cooldown_seconds") or {}).get(event["category"], prefs["cooldown_seconds"])
+    cutoff = (now - timedelta(seconds=int(cooldown))).isoformat()
+    baseline = bool(event.get("baseline")) and bool(prefs.get("baseline_first_scan", True)) and \
+        event["category"] not in NEVER_BASELINED
+    state = "BASELINE" if baseline else "NEW"
     with store.connect() as c:
         if c.execute("SELECT 1 FROM ew_alerts WHERE alert_key=?", (alert_key,)).fetchone():
             return {"emitted": False, "reason": "Duplicate (same condition and snapshot)."}
@@ -316,16 +377,60 @@ def emit(event: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any
                     "repeat_count": repeats}
         cur = c.execute(
             "INSERT INTO ew_alerts (alert_key, condition_key, category, severity, symbol, timeframe, profile, snapshot_id, "
-            "scenario_id, evidence, condition, title, message, preview, event_time, knowledge_time, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "scenario_id, evidence, condition, title, message, preview, event_time, knowledge_time, created_at, state, "
+            "priority, expires_at, baseline) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (alert_key, event["condition_key"], event["category"], event["severity"], event.get("symbol"),
              event.get("timeframe"), event.get("profile"), event.get("snapshot_id"), event.get("scenario_id"),
              json.dumps(event.get("evidence", [])), event["condition"], event["title"], event["message"],
-             int(bool(event.get("preview"))), event.get("event_time"), event.get("knowledge_time"), now.isoformat()))
+             int(bool(event.get("preview"))), event.get("event_time"), event.get("knowledge_time"), now.isoformat(),
+             state, priority(event), expires_at(event, now), int(baseline)))
         alert_id = cur.lastrowid
-        c.execute("INSERT OR IGNORE INTO ew_outbox (alert_id, channel, state, created_at, next_attempt_at) "
-                  "VALUES (?,?,?,?,?)", (alert_id, "in_app", "PENDING", now.isoformat(), 0))
-    return {"emitted": True, "alert_id": alert_id, "alert_key": alert_key}
+        _audit(c, alert_id, None, state, "first snapshot of stream (pre-existing condition)" if baseline else None)
+        if baseline:
+            c.execute("UPDATE ew_alerts SET delivery_state='BASELINE_NOT_SENT' WHERE id=?", (alert_id,))
+        else:
+            c.execute("INSERT OR IGNORE INTO ew_outbox (alert_id, channel, state, created_at, next_attempt_at) "
+                      "VALUES (?,?,?,?,?)", (alert_id, "in_app", "PENDING", now.isoformat(), 0))
+        superseded = _supersede(c, event, alert_id)
+    return {"emitted": True, "alert_id": alert_id, "alert_key": alert_key, "baseline": baseline,
+            "superseded": superseded}
+
+
+def _supersede(c: Any, event: Dict[str, Any], alert_id: int) -> int:
+    hint = event.get("supersedes") or {}
+    if not hint:
+        return 0
+    marks = ",".join("?" * len(ACTIVE_STATES)) + ",?"
+    if hint.get("scenario"):
+        rows = c.execute(f"SELECT id, state FROM ew_alerts WHERE scenario_id=? AND id!=? AND state IN ({marks})",
+                         (hint["scenario"], alert_id, *ACTIVE_STATES, "BASELINE")).fetchall()
+    else:
+        rows = c.execute(f"SELECT id, state FROM ew_alerts WHERE symbol=? AND timeframe=? AND evidence LIKE ? AND id!=? "
+                         f"AND category!='INVALIDATION' AND state IN ({marks})",
+                         (event.get("symbol"), event.get("timeframe"), f'%"{hint["evidence"]}"%', alert_id,
+                          *ACTIVE_STATES, "BASELINE")).fetchall()
+    for r in rows:
+        c.execute("UPDATE ew_alerts SET state='SUPERSEDED' WHERE id=?", (r["id"],))
+        _audit(c, r["id"], r["state"], "SUPERSEDED", f"superseded by alert {alert_id}: {event['title']}")
+    return len(rows)
+
+
+def expire_alerts(now: Optional[datetime] = None) -> int:
+    """Informational alerts past their lifetime become EXPIRED (auditable; never deleted)."""
+    now_iso = (now or _now_dt()).isoformat()
+    with store.connect() as c:
+        rows = c.execute("SELECT id, state FROM ew_alerts WHERE expires_at IS NOT NULL AND expires_at<=? AND state IN "
+                         "('NEW','READ','SNOOZED','BASELINE')", (now_iso,)).fetchall()
+        for r in rows:
+            c.execute("UPDATE ew_alerts SET state='EXPIRED' WHERE id=?", (r["id"],))
+            _audit(c, r["id"], r["state"], "EXPIRED", "lifetime elapsed")
+    return len(rows)
+
+
+def audit_trail(alert_id: int) -> List[Dict[str, Any]]:
+    with store.connect() as c:
+        return [dict(r) for r in c.execute("SELECT from_state, to_state, reason, at FROM ew_alert_audit WHERE alert_id=? "
+                                           "ORDER BY id", (alert_id,))]
 
 
 def emit_all(events: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -395,8 +500,18 @@ def delivery_diagnostics() -> Dict[str, Any]:
 
 def feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe: Optional[str] = None,
          state: Optional[str] = None, unread_only: bool = False, include_preview: bool = True,
-         limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+         limit: int = 100, offset: int = 0, active_only: bool = True, priority_max: Optional[int] = None) -> Dict[str, Any]:
+    """
+    Default view: active alerts (NEW, READ, ACKNOWLEDGED, due SNOOZED). Baseline, expired, superseded
+    and resolved alerts remain queryable with ``state=`` or ``active_only=False``.
+    """
+    expire_alerts()
     where, args = [], []
+    if active_only and not state:
+        where.append("state IN ('NEW','READ','ACKNOWLEDGED','SNOOZED')")
+    if priority_max is not None:
+        where.append("priority<=?")
+        args.append(int(priority_max))
     for col, val in (("category", category), ("symbol", symbol), ("timeframe", timeframe), ("state", state)):
         if val:
             where.append(f"{col}=?")
@@ -414,31 +529,35 @@ def feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe
         rows = c.execute(f"SELECT * FROM ew_alerts {clause} ORDER BY id DESC LIMIT ? OFFSET ?",
                          args + [int(limit), int(offset)]).fetchall()
         unread = c.execute("SELECT COUNT(*) FROM ew_alerts WHERE state='NEW'").fetchone()[0]
+        by_state = {r["state"]: r["n"] for r in c.execute("SELECT state, COUNT(*) AS n FROM ew_alerts GROUP BY state")}
     items = []
     for r in rows:
         d = dict(r)
         d["evidence"] = json.loads(d["evidence"] or "[]")
         d["preview"] = bool(d["preview"])
         items.append(d)
-    return {"total": total, "unread": unread, "items": items}
+    return {"total": total, "unread": unread, "items": items, "by_state": by_state}
 
 
-def _set_state(ids: Sequence[int], state: str, **extra: Any) -> int:
+def _set_state(ids: Sequence[int], state: str, only_from: Optional[Sequence[str]] = None, **extra: Any) -> int:
     if not ids:
         return 0
     sets = ["state=?"] + [f"{k}=?" for k in extra]
     vals = [state] + list(extra.values())
     with store.connect() as c:
-        cur = c.execute(f"UPDATE ew_alerts SET {','.join(sets)} WHERE id IN ({','.join('?' * len(ids))})",
-                        vals + list(ids))
-        return cur.rowcount
+        rows = c.execute(f"SELECT id, state FROM ew_alerts WHERE id IN ({','.join('?' * len(ids))})", list(ids)).fetchall()
+        changed = 0
+        for r in rows:
+            if only_from is not None and r["state"] not in only_from:
+                continue
+            c.execute(f"UPDATE ew_alerts SET {','.join(sets)} WHERE id=?", vals + [r["id"]])
+            _audit(c, r["id"], r["state"], state, "operator action")
+            changed += 1
+        return changed
 
 
 def mark_read(ids: Sequence[int]) -> int:
-    with store.connect() as c:
-        cur = c.execute(f"UPDATE ew_alerts SET state='READ' WHERE state='NEW' AND id IN ({','.join('?' * len(ids))})",
-                        list(ids)) if ids else None
-        return cur.rowcount if cur else 0
+    return _set_state(ids, "READ", only_from=("NEW",))
 
 
 def acknowledge(ids: Sequence[int]) -> int:

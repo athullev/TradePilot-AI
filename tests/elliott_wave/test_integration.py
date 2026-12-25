@@ -321,9 +321,12 @@ def test_ack_snooze_resolve():
 
 
 def test_scan_generates_formation_alerts(sc):
+    """Phase 2: a first scan records formations as BASELINE (auditable), not as unread notifications."""
     sc.run_full()
-    feed = alerts.feed(category="PATTERN_FORMATION")
+    feed = alerts.feed(category="PATTERN_FORMATION", state="BASELINE")
     assert feed["total"] > 0 and all("Analysis only" in a["message"] for a in feed["items"])
+    assert all(a["baseline"] == 1 and a["delivery_state"] == "BASELINE_NOT_SENT" for a in feed["items"])
+    assert alerts.feed(category="PATTERN_FORMATION")["total"] == 0      # nothing active from the baseline
 
 
 # ---------------------------------------------------------------- API

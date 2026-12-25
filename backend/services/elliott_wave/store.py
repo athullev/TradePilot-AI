@@ -22,7 +22,25 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 DB_ENV_VAR = "TRADEPILOT_ELLIOTT_DB_PATH"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+# Additive migrations (never destructive): columns added to existing tables, applied once per file.
+MIGRATIONS = (
+    ("ew_alerts", "priority", "INTEGER NOT NULL DEFAULT 3"),
+    ("ew_alerts", "expires_at", "TEXT"),
+    ("ew_alerts", "baseline", "INTEGER NOT NULL DEFAULT 0"),
+)
+AUDIT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ew_alert_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    alert_id INTEGER NOT NULL,
+    from_state TEXT,
+    to_state TEXT NOT NULL,
+    reason TEXT,
+    at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_ew_alert_audit_alert ON ew_alert_audit(alert_id);
+"""
 
 _lock = threading.RLock()
 _initialised: set = set()
@@ -195,7 +213,14 @@ def connect():
             key = str(path.resolve())
             if key not in _initialised:
                 conn.executescript(SCHEMA)
+                conn.executescript(AUDIT_SCHEMA)
+                for table, column, ddl in MIGRATIONS:
+                    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+                    if column not in cols:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
                 if conn.execute("SELECT COUNT(*) FROM ew_schema").fetchone()[0] == 0:
+                    conn.execute("INSERT INTO ew_schema VALUES (?, ?)", (SCHEMA_VERSION, utc_now()))
+                elif conn.execute("SELECT MAX(version) FROM ew_schema").fetchone()[0] < SCHEMA_VERSION:
                     conn.execute("INSERT INTO ew_schema VALUES (?, ?)", (SCHEMA_VERSION, utc_now()))
                 conn.commit()
                 _initialised.add(key)

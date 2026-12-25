@@ -205,6 +205,7 @@ class Scanner:
         self._busy = threading.Lock()
         self._owner = f"{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.progress: Dict[str, Any] = {"state": "IDLE"}
+        self._run_health: Dict[str, List[str]] = {"new_gaps": [], "no_history": []}
 
     # ---------------- discovery ----------------
 
@@ -343,12 +344,17 @@ class Scanner:
                 else:
                     state, reason = "WAITING_FOR_HISTORY", f"No history returned ({err.get('class')})."
                 retries = (prev_stream.get("retry_count") or 0) + 1
+                if state == "WAITING_FOR_HISTORY":
+                    self._run_health["no_history"].append(f"{symbol} {tf}")
                 store.upsert_stream(key, symbol, tf, state=state, reason=reason, requested=cfg.history_bars,
                                     received=0, retry_count=retries, last_error=json.dumps(err),
                                     next_due_at=self.clock() + min(3600, 60 * 2 ** min(retries, 6)))
                 per_tf[tf] = state
                 continue
             q = quality_report(result, now=self.clock())
+            gap = q.get("last_gap")
+            if gap and prev_stream.get("last_bar") is not None and gap["to"] > prev_stream["last_bar"]:
+                self._run_health["new_gaps"].append(f"{symbol} {tf} ({gap['missing_bars']} bar(s))")
             if len(result.bars) < cfg.min_bars:
                 store.upsert_stream(key, symbol, tf, state="INSUFFICIENT_HISTORY",
                                     reason=f"{len(result.bars)} completed bars < minimum {cfg.min_bars}.",
@@ -540,6 +546,7 @@ class Scanner:
         if not disc.get("ok"):
             return {"ok": False, "discovery": disc}
         before = coverage()
+        self._run_health = {"new_gaps": [], "no_history": []}
         batches = 0
         while True:
             r = self.run_batch()
@@ -548,8 +555,22 @@ class Scanner:
                 break
         after = coverage()
         self._coverage_alert(before, after)
+        self._data_health_alerts()
+        alerts.expire_alerts()
         alerts.deliver_pending()
         return {"ok": True, "discovery": disc, "batches": batches, "coverage": after}
+
+    def _data_health_alerts(self) -> None:
+        """One aggregated alert per pass for missing history and newly appeared data gaps (no per-symbol flood)."""
+        for kind, severity, title in (("no_history", "warning", "streams returned no history"),
+                                      ("new_gaps", "info", "new data gaps")):
+            items = sorted(set(self._run_health.get(kind) or []))
+            if not items:
+                continue
+            shown = ", ".join(items[:10]) + (f" and {len(items) - 10} more" if len(items) > 10 else "")
+            alerts.emit(alerts.data_event("DATA_HEALTH", severity, f"{len(items)} {title}: {shown}.",
+                                          f"Elliott scanner: {len(items)} {title}",
+                                          key_parts=(kind, hashlib.sha256("|".join(items).encode()).hexdigest()[:12])))
 
     def _coverage_alert(self, before: Dict[str, Any], after: Dict[str, Any]) -> None:
         b, a = before.get("coverage_pct"), after.get("coverage_pct")

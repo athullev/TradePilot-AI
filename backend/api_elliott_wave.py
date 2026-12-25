@@ -322,10 +322,19 @@ class PrefsBody(BaseModel):
 @router.get("/alerts")
 def alert_feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe: Optional[str] = None,
                state: Optional[str] = None, unread_only: bool = False, include_preview: bool = True,
-               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> Dict[str, Any]:
+               limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0), active_only: bool = True,
+               priority_max: Optional[int] = Query(None, ge=1, le=3)) -> Dict[str, Any]:
     if category and category not in alerts.CATEGORIES:
         raise HTTPException(status_code=422, detail="Unknown category.")
-    return alerts.feed(category, symbol, timeframe, state, unread_only, include_preview, limit, offset)
+    if state and state not in alerts.STATES:
+        raise HTTPException(status_code=422, detail="Unknown alert state.")
+    return alerts.feed(category, symbol, timeframe, state, unread_only, include_preview, limit, offset,
+                       active_only=active_only, priority_max=priority_max)
+
+
+@router.get("/alerts/{alert_id}/audit")
+def alert_audit(alert_id: int) -> Dict[str, Any]:
+    return {"alert_id": alert_id, "trail": alerts.audit_trail(alert_id)}
 
 
 @router.post("/alerts/read", dependencies=WRITE)
