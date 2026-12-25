@@ -750,6 +750,28 @@ def test_websocket_resync_since_id(api):
         assert [n["title"] for n in socket.receive_json()["notifications"]] == ["Two"]
 
 
+def test_websocket_rejects_cross_site_browser_origin(api, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.delenv("TRADEPILOT_CORS_ORIGINS", raising=False)
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with api.websocket_connect("/ws/notifications", headers={"origin": "https://evil.example"}) as socket:
+            socket.receive_json()
+    assert closed.value.code == 1008
+    with api.websocket_connect("/ws/notifications", headers={"origin": "http://127.0.0.1:3000"}) as socket:
+        assert socket.receive_json()["type"] == "sync"                 # the dashboard's own origin
+    monkeypatch.setenv("TRADEPILOT_CORS_ORIGINS", "https://dash.example")
+    with api.websocket_connect("/ws/notifications", headers={"origin": "https://dash.example/"}) as socket:
+        assert socket.receive_json()["type"] == "sync"                 # configured origin
+
+
+def test_websocket_default_origins_match_cors_defaults():
+    import main
+    from services.security import DEFAULT_WS_ORIGINS
+
+    assert tuple(main.DEFAULT_CORS_ORIGINS) == DEFAULT_WS_ORIGINS
+
+
 # ======================================================================
 # SAFETY: order_send has exactly one gated path
 # ======================================================================

@@ -73,3 +73,32 @@ def require_api_key(
             detail=f"A valid {API_KEY_HEADER} header is required.",
             headers={"WWW-Authenticate": "ApiKey"},
         )
+
+
+# ---------------------------------------------------------------- WebSocket origin (Phase 7)
+
+# Kept identical to main.DEFAULT_CORS_ORIGINS (asserted by a test).
+DEFAULT_WS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3001",
+)
+
+
+def allowed_origins() -> list:
+    raw = os.environ.get("TRADEPILOT_CORS_ORIGINS", "")
+    origins = [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+    return origins or list(DEFAULT_WS_ORIGINS)
+
+
+def websocket_origin_allowed(origin: Optional[str]) -> bool:
+    """
+    CORS does not apply to WebSockets, so a browser page from any site could otherwise open the
+    notification socket and read the stream (cross-site WebSocket hijacking). Browsers always
+    send Origin; a browser Origin must be one of the configured CORS origins. Non-browser
+    clients (no Origin header) are unaffected.
+    """
+    if origin is None:
+        return True
+    return origin.strip().rstrip("/") in allowed_origins()

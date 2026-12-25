@@ -18,7 +18,7 @@ from services.candle_service import CandleError, candle_service
 from services.execution_service import MAGIC_NUMBER, execution_service
 from services.instrument_service import instrument_service
 from services.mt5_gateway import as_dict, gateway
-from services.security import require_api_key, write_protection_enabled
+from services.security import require_api_key, websocket_origin_allowed, write_protection_enabled
 from services.trading_pipeline import set_strategy_enabled, strategy_switches
 
 
@@ -258,6 +258,9 @@ def read_notifications(body: NotificationsRead):
 
 @router.websocket("/ws/notifications")
 async def notifications_socket(websocket: WebSocket, since_id: Optional[int] = None):
+    if not websocket_origin_allowed(websocket.headers.get("origin")):
+        await websocket.close(code=1008)   # policy violation: cross-site browser origin
+        return
     await websocket.accept()
     notification_service.hub.bind_loop(asyncio.get_running_loop())
     await notification_service.hub.register(websocket)
