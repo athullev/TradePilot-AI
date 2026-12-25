@@ -14,8 +14,34 @@
   - that `terminal_info().path` is the configured folder; otherwise `WRONG_TERMINAL`, and it disconnects.
 - It never kills a terminal process.
 - Fail closed: an invalid value never falls back to a path-less connection, and the value overrides `TRADEPILOT_ELLIOTT_MT5_ISOLATION=shared`.
-- **Residual race:** if the terminal exits in the milliseconds between the check and `initialize`, MetaTrader5 may start it. The post-connect check detects this and disconnects.
+- **Residual race (remaining blocker, see 1a):** if the terminal exits in the milliseconds between the check and `initialize`, MetaTrader5 may start it. The post-connect check detects this and disconnects. This cannot be guaranteed away.
 - Without the variable, the previous behaviour is unchanged.
+
+## 1a. Review of 2026-12-25: reported path-less initialize, and the process-exit race
+
+**Reported defect: not present.** The report said the constructor calls `mt5.initialize()` without a path before exact-path isolation applies. In commit `16af975` that line is a *removed* line (`-`) of the diff. The constructor sets `path`, `lister` and all state, then calls `_attach()` once. The only path-less call sits under `if self.path is None:` (legacy mode). The production code was not changed. Regression tests were added:
+
+- a strict fake that fails on any `initialize()` other than `initialize(path=<configured>)`, run through the constructor and retries covering every failure class: not running, wrong path, multiple instances, launch detected, failed initialize, wrong folder, invalid path;
+- legacy mode from an unset environment still calls `initialize()` with no arguments;
+- a static AST check: any `initialize()` without `path=` must sit under `if self.path is None:`.
+
+Both guards were mutation-tested in a scratch copy with the reported defect injected, and both catch it.
+
+**Process-exit race: REMAINING BLOCKER (cannot be eliminated from Python).**
+
+- `MetaTrader5.initialize(path)` opens the given executable when that terminal is not running, and the package has no attach-only mode.
+- If the analysis terminal exits between the pre-check and `initialize(path)` (a window of milliseconds), the call can start it.
+- Exposure exists only at attach attempts: one when the worker starts, plus re-attach attempts every 5 s while detached. Each attempt calls `initialize` only after the pre-check has seen the exact process running. While attached, no `initialize` is called.
+- If it happens, the post-connect check reports `LAUNCH_DETECTED` and disconnects. The started terminal is left running (it is never killed) and must be closed by the operator.
+- Started this way, without `/portable`, it would use a separate data folder and would not be logged in.
+- The same race is inherent in every MetaTrader5 Python client, including the :8000 backend's path-less `initialize()`.
+
+Possible mitigations (not implemented; operator decision):
+1. Accept the residual risk, with the rule "never close the analysis terminal while the probe runs". The probe is short-lived and attaches once.
+2. Disable automatic re-attach, so there is one attempt per worker start.
+3. Pass `portable=True` with the path, so an accidental start would at least use the portable folder.
+
+Per the operator's rule, **the live probe must not run until this blocker is explicitly accepted or otherwise resolved.**
 
 ## 2. Manual installation (operator only)
 
@@ -54,6 +80,6 @@ Set-Location "C:\Users\Athul T V\TradePilot-AI-worktrees\elliott-wave-intelligen
 
 | Suite | Result |
 |---|---|
-| `test_terminal_path_isolation.py` (new: wrong path, missing, multiple, disconnected, launch race, wrong folder, re-attach, legacy, guard, shared override, probe gate) | 25 passed |
+| `test_terminal_path_isolation.py` (new: wrong path, missing, multiple, disconnected, launch race, wrong folder, re-attach, legacy, guard, shared override, probe gate) | 31 passed |
 | Targeted (path, probe, isolation, read-only boundary) | 124 passed |
 | Full repository | **1668 passed**, 0 failed |

@@ -249,3 +249,101 @@ def test_probe_main_refuses_when_the_configured_terminal_is_not_running(monkeypa
     monkeypatch.setattr(mt5_isolation, "IsolatedMT5Gateway", lambda *a, **k: pytest.fail("worker must not start"))
     assert live_probe.main(["--symbol", "BITCOIN", "--i-confirm-read-only-probe"]) == 2
     assert "EXACT_PATH/TERMINAL_NOT_RUNNING" in capsys.readouterr().err
+
+
+# ================================================================ regression: no path-less initialize in EXACT_PATH mode
+
+class StrictFakeMT5(FakeMT5):
+    """Fails the test at the moment of any initialize() that is not exactly initialize(path=<configured>)."""
+
+    def __init__(self, configured, **kw):
+        super().__init__(**kw)
+        self.configured = configured
+
+    def initialize(self, *args, **kwargs):
+        self.calls.append(("initialize", args, kwargs))
+        if self.configured is not None and (args or kwargs != {"path": self.configured}):
+            raise AssertionError(f"forbidden initialize call in EXACT_PATH mode: args={args} kwargs={kwargs}")
+        return self.init_ok
+
+
+def test_exact_path_mode_never_calls_initialize_without_the_path_across_failures_and_retries(analysis_exe):
+    other = r"C:\Other\MT5\terminal64.exe"
+    folder = os.path.dirname(analysis_exe)
+    # Constructor + retries walk through every failure class, then succeed.
+    lister = SeqLister(
+        [],                                            # construct: not running
+        [(17992, SHARED)],                             # retry 1: only the shared terminal
+        [(7, other)],                                  # retry 2: wrong path
+        [(1, analysis_exe), (2, analysis_exe)],        # retry 3: multiple instances
+        [(10, analysis_exe)], [(11, analysis_exe)],    # retry 4: pre PID 10, post PID 11 -> LAUNCH_DETECTED
+        [(12, analysis_exe)], [(12, analysis_exe)],    # retry 5: attaches
+    )
+    mt5 = StrictFakeMT5(analysis_exe, info_path=folder)
+    b = _MetaTrader5Backend(path=analysis_exe, mt5_module=mt5, lister=lister)
+    b.REATTACH_INTERVAL = 0.0
+    seen = [b.attach_error["class"]]
+    for _ in range(5):
+        b.call("terminal_info")
+        seen.append("OK" if b.attached else b.attach_error["class"])
+    assert seen == ["TERMINAL_NOT_RUNNING", "TERMINAL_NOT_RUNNING", "TERMINAL_NOT_RUNNING", "MULTIPLE_INSTANCES",
+                    "LAUNCH_DETECTED", "OK"]
+    inits = mt5.initialize_calls()
+    assert len(inits) == 2 and all(c == ("initialize", (), {"path": analysis_exe}) for c in inits)
+
+
+def test_exact_path_mode_with_failed_initialize_and_wrong_folder_retries_never_drops_the_path(analysis_exe):
+    for fake_kw, cls in (({"init_ok": False}, "INITIALIZE_FAILED"),
+                         ({"info_path": os.path.dirname(SHARED)}, "WRONG_TERMINAL")):
+        mt5 = StrictFakeMT5(analysis_exe, **fake_kw)
+        b = _MetaTrader5Backend(path=analysis_exe, mt5_module=mt5, lister=lister_of((4242, analysis_exe)))
+        b.REATTACH_INTERVAL = 0.0
+        for _ in range(3):
+            b.call("symbol_info_tick", "BITCOIN")
+            b.call("last_error")
+        assert b.attach_error["class"] == cls
+        assert mt5.initialize_calls() and all(c[1] == () and c[2] == {"path": analysis_exe}
+                                              for c in mt5.initialize_calls())
+
+
+def test_invalid_path_value_never_reaches_initialize_even_after_retries(tmp_path):
+    bad = str(tmp_path / "nope" / "terminal64.exe")
+    mt5 = StrictFakeMT5(bad)
+    b = _MetaTrader5Backend(path=bad, mt5_module=mt5, lister=lister_of((17992, SHARED)))
+    b.REATTACH_INTERVAL = 0.0
+    for _ in range(5):
+        b.call("terminal_info")
+    assert mt5.initialize_calls() == []
+
+
+def test_backend_built_from_the_environment_uses_only_the_exact_path(monkeypatch, analysis_exe):
+    monkeypatch.setenv(PATH_ENV, analysis_exe)
+    mt5 = StrictFakeMT5(analysis_exe, info_path=os.path.dirname(analysis_exe))
+    b = _MetaTrader5Backend(**real_backend_spec()[2], mt5_module=mt5, lister=lister_of((4242, analysis_exe)))
+    assert b.attached and mt5.initialize_calls() == [("initialize", (), {"path": analysis_exe})]
+
+
+def test_legacy_mode_from_an_unset_environment_calls_initialize_without_a_path():
+    assert real_backend_spec() == REAL_BACKEND and REAL_BACKEND[2] == {}
+    mt5 = FakeMT5()
+    b = _MetaTrader5Backend(**real_backend_spec()[2], mt5_module=mt5, lister=lister_of())
+    assert b.attached and mt5.initialize_calls() == [("initialize", (), {})]
+
+
+def test_static_every_pathless_initialize_is_inside_the_legacy_branch():
+    """Structural guard: any initialize() call lacking path= must sit under ``if self.path is None:``."""
+    import ast
+    import pathlib
+    src = pathlib.Path(mt5_isolation.__file__).read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    legacy_ids = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and ast.unparse(node.test).replace(" ", "") == "self.pathisNone":
+            for inner in node.body:
+                legacy_ids.update(id(n) for n in ast.walk(inner))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr == "initialize"]
+    assert calls, "expected initialize calls in the worker"
+    for call in calls:
+        has_path = any(k.arg == "path" for k in call.keywords)
+        assert has_path or id(call) in legacy_ids, f"path-less initialize outside legacy branch at line {call.lineno}"
