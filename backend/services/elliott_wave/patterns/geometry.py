@@ -28,10 +28,14 @@ class ChildEvidence:
     kinds: Tuple[str, ...] = ()         # kinds the observed sub-legs witness
     detail: str = ""
     pivot_ids: Tuple[str, ...] = ()
+    # Source-conflict tags ("TEMPLATE:GATE:ALTERNATIVE") when the required kind is supported
+    # only by a disputed interpretation. Such a child is never VERIFIED (spec B2, B3).
+    disputed: Tuple[str, ...] = ()
 
     def as_dict(self) -> Dict:
         return {"required": self.required, "status": self.status.value, "observed_legs": self.observed_legs,
-                "kinds": list(self.kinds), "detail": self.detail, "pivot_ids": list(self.pivot_ids)}
+                "kinds": list(self.kinds), "detail": self.detail, "pivot_ids": list(self.pivot_ids),
+                "disputed": list(self.disputed)}
 
 
 def stub_child(required: str, kind: Optional[str] = None, legs: Optional[int] = None) -> ChildEvidence:

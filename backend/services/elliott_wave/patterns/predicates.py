@@ -8,7 +8,8 @@ never evaluated.
 
 Return value: ``(Decision, observed, reason, alternative)``. Missing operands
 give PENDING; an unknown enclosing role gives PENDING for role gates; a
-touch on a strict boundary gives DISPUTED; Q-class gates report DISPUTED.
+touch on a strict boundary gives DISPUTED; SHORTC (Q) always reports DISPUTED and
+MOD60 (Q) reports DISPUTED only when its two readings disagree (spec B15).
 
 These are shared typed primitives. Each profile builds its own registry
 (``classic.py`` / ``modern.py``); no profile calls another's registry.
@@ -66,6 +67,11 @@ def NS3(g: Geometry) -> Result:
     return P, obs, "Tie with the shortest (E tie policy: tie passes)." if tie else "", None
 
 
+CLEAR4_EXCEPTION = "DISPUTED_ROLE_1A_EXCEPTION"
+CLEAR4_CONDITIONAL = "CONDITIONAL_ROLE_1A_EXCEPTION"
+CLEAR4_EXCEPTION_SCOPE = frozenset({"C01", "MB_IMPULSE", "C07"})
+
+
 def CLEAR4(g: Geometry) -> Result:
     if not g.has(4):
         return _pending("P4")
@@ -75,7 +81,16 @@ def CLEAR4(g: Geometry) -> Result:
         return P, obs, "", None
     if width == 0:
         return D, obs, "Wave 4 path touches wave-1 territory (boundary dispute, no strict pass).", None
-    alternative = "DISPUTED_ROLE_1A_EXCEPTION" if g.role in ("1", "A") else None
+    # p10 / p15: "except ... sometimes in wave 1 or A waves, but never in a third wave".
+    # Known role 1/A -> disputed exception; unknown role -> conditional (spec B17, U-9).
+    # The validator strips this alternative outside the source-authorised templates
+    # (C01, MB_IMPULSE, C07): no exception in extensions (p12) or M01 (p24).
+    if g.role in ("1", "A"):
+        alternative = CLEAR4_EXCEPTION
+    elif g.role is None:
+        alternative = CLEAR4_CONDITIONAL
+    else:
+        alternative = None
     return F, obs, "Wave 4 path overlaps wave-1 territory.", alternative
 
 
@@ -218,9 +233,60 @@ def _role(allowed, rule):
     return predicate
 
 
-ROLE12 = _role(("1", "A"), "ROLE12")
 ROLE5C = _role(("5", "C"), "ROLE5C")
-TRI = _role(("B", "X", "X1", "X2", "4"), "TRI")
+
+
+def _role_with_disputed(allowed, disputed_roles, alternative, rule, disputed_reason):
+    """Strict role list; listed source-conflict roles FAIL with an unranked disputed alternative."""
+    def predicate(g: Geometry) -> Result:
+        obs = {"role": g.role, "allowed": list(allowed)}
+        if g.role is None:
+            return W, obs, f"Enclosing role unknown; conditional on role in {list(allowed)}.", None
+        if g.role in allowed:
+            return P, obs, "", None
+        if g.role in disputed_roles:
+            return F, obs, f"Role {g.role} not permitted ({rule}); {disputed_reason}", alternative
+        return F, obs, f"Role {g.role} not permitted ({rule}).", None
+    return predicate
+
+
+# p14 "Diagonal triangles type 2 occur in waves 1 and A"; p13 "Experience shows it can also
+# occur in a wave 5 or C, though the Elliott Wave Principle does not allow this" (spec B5).
+ROLE12 = _role_with_disputed(("1", "A"), ("5", "C"), "DISPUTED_OBSERVED_TERMINAL_VARIANT", "ROLE12",
+                             "observed terminal variant kept as a disputed alternative (p13, spec B5).")
+
+# p20 "Triangles occur only in waves B, X and 4. Never in wave 2 or A."; p21 "A triangle in a
+# Combination should normally occur at the end" with figure triangle = Y (spec B3).
+TRI = _role_with_disputed(("B", "X", "X1", "X2", "4"), ("Y", "Z"), "DISPUTED_TERMINAL_COMBINATION_TRIANGLE",
+                          "TRI", "terminal combination triangle kept as the disputed p21 interpretation (spec B3).")
+
+
+def _diag1_position(wave1_permitted: bool, rule: str):
+    """
+    Placement of diagonal type 1 (p13 "occur in waves 5, C and sometimes in wave 1").
+    Position is the only discriminator from a contracting triangle at depth 1
+    (p12 "Don't confuse them with corrective triangles").
+    """
+    def predicate(g: Geometry) -> Result:
+        obs = {"role": g.role, "allowed": ["5", "C"] + (["1"] if wave1_permitted else [])}
+        if g.role is None:
+            return W, obs, "Enclosing role unknown; conditional on role in 5, C (or 1).", None
+        if g.role in ("5", "C"):
+            return P, obs, "", None
+        if g.role == "1":
+            if wave1_permitted:
+                return P, obs, "Modern: wave 1 may contain a diagonal 1 (p23).", None
+            return (F, obs, "Classic: 'sometimes in wave 1' (p13) states no condition; kept as a disputed "
+                            "alternative, never an unconditional acceptance.", "DISPUTED_DIAG1_WAVE1")
+        if g.role == "A":
+            return F, obs, "Diagonal type 1 placement in A is not listed by the source (p13).", None
+        return (F, obs, f"Diagonal type 1 cannot occupy role {g.role}: only waves 1, 3, 5, A and C can be "
+                        "impulsive (p36) and wave 3 never overlaps (p10, p36).", None)
+    return predicate
+
+
+DIAG1POS = _diag1_position(False, "DIAG1POS")
+MDIAG1POS = _diag1_position(True, "MDIAG1POS")
 
 
 def NOT3(g: Geometry) -> Result:
@@ -272,7 +338,11 @@ def ELON(g: Geometry) -> Result:
     if not g.has(2):
         return _pending("PB")
     qb = g.q(2)
-    return _ok(qb < 0, {"qB": qb}, "B does not exceed the origin (elongated-B convention, P).")
+    if qb < 0:
+        return P, {"qB": qb}, "", None
+    # ELON is a proposed interpretation (P) of the p22 drawing; spec B5 "Record alternative
+    # if B does not exceed origin".
+    return F, {"qB": qb}, "B does not exceed the origin (elongated-B convention, P).", "DISPUTED_B_NOT_BEYOND_ORIGIN"
 
 
 def CMAX(g: Geometry) -> Result:
@@ -419,6 +489,7 @@ ALL_PREDICATES: Dict[str, PredicateFn] = {
     "BORIGIN": BORIGIN, "TRI": TRI, "ELEC": ELEC, "ELON": ELON, "CMAX": CMAX, "C60A": C60A,
     "SHORTC": SHORTC, "BRIDGE": BRIDGE, "DEEP4": DEEP4, "NOT3": NOT3, "BDEEP": BDEEP, "CSHORTA": CSHORTA,
     "CNOTBEYOND": CNOTBEYOND, "CBEFORE": CBEFORE, "CSHORTB": CSHORTB, "MOD60": MOD60, "UP": UP, "DOWN": DOWN,
+    "DIAG1POS": DIAG1POS, "MDIAG1POS": MDIAG1POS,
 }
 
 GATE_CLASSES: Dict[str, str] = {
@@ -427,5 +498,5 @@ GATE_CLASSES: Dict[str, str] = {
     "LONG5": "H", "CONVERGE": "H", "ROLE12": "H", "ROLE5C": "H", "BMAX": "H", "CBEYOND": "H", "LINK": "H",
     "BMIN": "H", "BORIGIN": "H", "TRI": "H", "ELEC": "H", "ELON": "P", "CMAX": "H", "C60A": "H", "SHORTC": "Q",
     "BRIDGE": "H", "DEEP4": "P", "NOT3": "H", "BDEEP": "P", "CSHORTA": "H", "CNOTBEYOND": "H", "CBEFORE": "H",
-    "CSHORTB": "H", "MOD60": "Q", "UP": "P", "DOWN": "P",
+    "CSHORTB": "H", "MOD60": "Q", "UP": "P", "DOWN": "P", "DIAG1POS": "H", "MDIAG1POS": "H",
 }

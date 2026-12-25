@@ -1,5 +1,5 @@
 """
-MODERN_PROFILE 1.0.0-proposed (spec B1, B14-B16).
+MODERN_PROFILE 1.1.0-proposed (spec B1, B14-B16).
 
 M01-M07 are the named discoveries. A separate Modern-local base grammar
 copies only the predicate semantics it needs (impulse, zigzag, flat,
@@ -16,7 +16,7 @@ from . import predicates as _p
 from .template import Template
 
 PROFILE = "MODERN_PROFILE"
-VERSION = "1.0.0-proposed"
+VERSION = "1.1.0-proposed"
 
 _T = lambda **kw: Template(profile=PROFILE, version=VERSION, **kw)  # noqa: E731
 
@@ -75,7 +75,8 @@ _LOCAL = (
        top_level=False),
     _T(id="MB_DIAGONAL_1", name="Modern-local diagonal 1 (wave-1 child option, p23)", pages="12-13,23",
        labels=("1", "2", "3", "4", "5"), children=("R", "R", "R", "R", "R"),
-       tests=("OVER14", "HOLD2", "NS3", "LONG1", "SHORT5", "CONVERGE"), family="DIAGONAL", top_level=False),
+       tests=("OVER14", "HOLD2", "NS3", "LONG1", "SHORT5", "CONVERGE", "MDIAG1POS"), family="DIAGONAL",
+       top_level=False),
     _T(id="MB_DIAGONAL_2", name="Modern-local diagonal 2 (wave-1 child option, p23)", pages="13-14,23",
        labels=("1", "2", "3", "4", "5"), children=("I", "R", "I", "R", "I"),
        tests=("OVER14", "HOLD2", "NS3", "LONG1", "SHORT5", "ROLE12"), family="DIAGONAL", top_level=False),

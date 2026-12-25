@@ -15,6 +15,7 @@ Template evaluation (spec B2, B3, B17).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Any, Dict, List, Mapping, Optional
 
 from ..records import Certainty, ChildStatus, Decision, Finding
@@ -23,6 +24,12 @@ from .geometry import ChildEvidence, Geometry
 from .template import Template, stage_invalidations
 
 INSPECTION_DEPTH = 1
+
+# Engineering tolerance (class E) reused from the D1/D3 projection tolerance: k=2 ticks,
+# dr=0.02 of the reference leg (wave 5). Used only to tag a near-miss observation; it never
+# changes eligibility, certainty or ranking (p14 gives no numeric threshold).
+NEAR_MISS_K_TICKS = 2
+NEAR_MISS_DELTA_R = Fraction(2, 100)
 
 
 @dataclass(frozen=True)
@@ -86,6 +93,11 @@ def evaluate(template: Template, g: Geometry, predicates: Mapping[str, _p.Predic
         if fn is None:
             raise KeyError(f"Unregistered predicate {gate} in {template.profile}.")
         decision, observed, reason, alternative = fn(g)
+        if gate == "CLEAR4" and alternative and template.id not in _p.CLEAR4_EXCEPTION_SCOPE:
+            # p12 "Wave 4 cannot overlap wave 1." (extensions); p24 M01 "without penetrating the
+            # region of wave 1": the p10 1/A exception does not extend to these templates.
+            alternative = None
+            reason += " No 1/A exception for this template (p12, p24; rulebook CLEAR4)."
         findings.append(Finding(gate, _p.GATE_CLASSES[gate], decision, observed, reason, template.pages, alternative))
 
     info: Dict[str, Any] = {}
@@ -103,6 +115,14 @@ def evaluate(template: Template, g: Geometry, predicates: Mapping[str, _p.Predic
                                 "Observation only: B passed the origin of A; the named rule set imposes no limit "
                                 "here (compare expanded flat).", template.pages))
 
+    if template.family in ("IMPULSE", "FAILURE") and g.has(5) and g.q(5) > g.q(3):
+        findings.append(_fifth_excess(g, template))
+    if template.family == "DIAGONAL" and "CONVERGE" in template.tests and g.role == "A":
+        findings.append(Finding("OBS_DIAG1_ROLE_A_UNLISTED", "E", Decision.NOT_APPLICABLE, {"role": g.role},
+                                "Observation only: converging geometry fits, but the source lists no diagonal "
+                                "type 1 placement in A (p13); the type 2 reading (p14, waves 1 and A) is "
+                                "evaluated separately.", template.pages))
+
     # ---- child proof at depth 1 ----
     children: List[Optional[ChildEvidence]] = []
     for leg in range(1, template.n_legs + 1):
@@ -114,6 +134,13 @@ def evaluate(template: Template, g: Geometry, predicates: Mapping[str, _p.Predic
                                      "observed_legs": child.observed_legs},
                                     f"Wave {template.labels[leg - 1]} child is a known {list(child.kinds)} "
                                     f"where {template.children[leg - 1]} is required.", template.pages))
+        elif child is not None and child.disputed:
+            findings.append(Finding(f"CHILD_{template.labels[leg - 1]}", "H", Decision.DISPUTED,
+                                    {"required": template.children[leg - 1], "disputed": list(child.disputed),
+                                     "observed_legs": child.observed_legs},
+                                    f"Wave {template.labels[leg - 1]} child is supported only by a disputed source "
+                                    f"interpretation ({', '.join(child.disputed)}); never a verified count.",
+                                    template.pages))
 
     hard_failures = [f for f in findings if f.decision == Decision.FAIL]
     for f in hard_failures:
@@ -140,6 +167,21 @@ def evaluate(template: Template, g: Geometry, predicates: Mapping[str, _p.Predic
         complete = False
 
     return Evaluation(template, g, findings, children, rejected, complete, certainty, disputed_alternatives, info)
+
+
+def _fifth_excess(g: Geometry, template: Template) -> Finding:
+    """p14 'Fifth waves which travel only slightly beyond the top of wave 3 can also be classified
+    as a kind of failure' (spec B9: track a near miss separately). Observation only."""
+    excess = g.q(5) - g.q(3)
+    l5 = g.L(5)
+    tau = max(Fraction(NEAR_MISS_K_TICKS), NEAR_MISS_DELTA_R * l5)
+    near = Fraction(excess) <= tau
+    return Finding("OBS_FIFTH_EXCESS", "E", Decision.NOT_APPLICABLE,
+                   {"excess_ticks": excess, "L5": l5, "excess_over_L5": f"{excess}/{l5}",
+                    "tolerance_ticks": str(tau), "near_miss_candidate": near},
+                   "Observation only: wave 5 ends beyond wave 3"
+                   + (" by no more than the engineering tolerance (possible 'slight excess' failure, p14)."
+                      if near else "."), template.pages)
 
 
 def _c14_drawing(g: Geometry, findings: List[Finding], alternatives: List[str], info: Dict[str, Any]) -> None:

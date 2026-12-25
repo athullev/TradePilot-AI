@@ -1,5 +1,5 @@
 """
-CLASSIC_PROFILE 1.0.0-proposed: C01-C21 only (spec B1, B7-B13).
+CLASSIC_PROFILE 1.1.0-proposed: C01-C21 only (spec B1, B7-B13).
 
 No 50%/51.5% wave-4 ceiling, no Modern fallback. C14, C15 and C20 expose
 their evidence even when a source conflict prevents acceptance.
@@ -13,7 +13,7 @@ from . import predicates as _p
 from .template import Template
 
 PROFILE = "CLASSIC_PROFILE"
-VERSION = "1.0.0-proposed"
+VERSION = "1.1.0-proposed"
 
 _T = lambda **kw: Template(profile=PROFILE, version=VERSION, **kw)  # noqa: E731
 
@@ -41,9 +41,10 @@ _TEMPLATES = (
        context="Fifth subdivides; channel overshoot possible.", ambiguity="No fixed extension multiple.",
        synthetic_path=(100, 110, 106, 122, 116, 150), test_notes="3=115, 4=112 makes 3 uniquely shortest."),
     _T(id="C05", name="Diagonal type 1", pages="12-13", labels=("1", "2", "3", "4", "5"),
-       children=("R", "R", "R", "R", "R"), tests=("OVER14", "HOLD2", "NS3", "LONG1", "SHORT5", "CONVERGE"),
+       children=("R", "R", "R", "R", "R"), tests=("OVER14", "HOLD2", "NS3", "LONG1", "SHORT5", "CONVERGE", "DIAG1POS"),
        family="DIAGONAL", evidence=("F05", "K8"),
-       context="Terminal 5 or C, occasionally 1. Convergence explicit.",
+       context="Terminal 5 or C, occasionally 1 (disputed in Classic). Convergence explicit. Placement "
+               "separates it from a contracting triangle (p12-13).",
        ambiguity="Length comparison set and wedge anchors are conventions.",
        synthetic_path=(100, 120, 106, 123, 110, 121), test_notes="An impulsive third or parallel lines fail."),
     _T(id="C06", name="Diagonal type 2", pages="13-14", labels=("1", "2", "3", "4", "5"),

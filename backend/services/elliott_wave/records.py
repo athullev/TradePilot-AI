@@ -82,7 +82,7 @@ class Profile(str, Enum):
     COMPARISON = "COMPARISON_PROFILE"
 
 
-PROFILE_VERSION = "1.0.0-proposed"
+PROFILE_VERSION = "1.1.0-proposed"
 
 
 @dataclass(frozen=True)

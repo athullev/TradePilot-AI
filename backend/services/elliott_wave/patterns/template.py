@@ -25,7 +25,7 @@ class Template:
     synthetic_path: Tuple[float, ...] = ()
     test_notes: str = ""
     top_level: bool = True          # False: reference-only base or connector (never a discovery)
-    version: str = "1.0.0-proposed"
+    version: str = "1.1.0-proposed"
 
     @property
     def n_legs(self) -> int:
@@ -82,6 +82,10 @@ def stage_invalidations(t: Template, g: Geometry) -> List[Invalidation]:
                                       reason="Wave 4 may not enter wave-1 territory (touch is disputed)."))
         if "DEEP4" in t.tests and k >= 3:
             out.append(_cap(g, 4, 620 * g.L(3), 1000, "DEEP4", "Wave 4 may not retrace more than 62% of wave 3."))
+        if "NOTBEYOND5" in t.tests and nxt == 5:
+            # p15 "Wave 5 fails to go beyond the end of wave 3": arrival allowed, passage invalidates.
+            out.append(Invalidation("NOTBEYOND5", g.prices[3], _side(g.s), "strict", "wick",
+                                    "A failure's fifth may reach but not pass the end of wave 3."))
     elif fam == "DIAGONAL":
         if nxt in (2, 3, 4, 5):
             caps = [g.L(1)] if nxt in (2, 3, 4) else [g.L(i) for i in (1, 2, 3, 4)]
