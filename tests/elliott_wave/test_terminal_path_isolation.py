@@ -184,13 +184,13 @@ def test_disconnected_terminal_reports_disconnected_through_the_port(analysis_ex
     assert status["state"] == "DISCONNECTED" and status["error"]["message"].startswith("INITIALIZE_FAILED")
 
 
-def test_reattach_happens_only_once_the_configured_terminal_is_running(analysis_exe):
-    lister = SeqLister([], [], [(4242, analysis_exe)])
+
+def test_no_reattach_even_after_the_configured_terminal_starts(analysis_exe):
+    lister = SeqLister([], [(4242, analysis_exe)])          # not running at attach time, running afterwards
     b, mt5 = backend(analysis_exe, lister, info_path=os.path.dirname(analysis_exe))
-    b.REATTACH_INTERVAL = 0.0
-    assert b.call("terminal_info") is None and mt5.initialize_calls() == []          # still not running
-    assert b.call("terminal_info") is not None and b.attached
-    assert all(c[2] == {"path": analysis_exe} for c in mt5.initialize_calls())       # never a path-less call
+    for _ in range(5):
+        assert b.call("terminal_info") is None
+    assert mt5.initialize_calls() == [] and b.attach_attempts == 1 and not b.attached
 
 
 def test_tripwires_still_apply_in_exact_path_mode(analysis_exe):
@@ -267,50 +267,51 @@ class StrictFakeMT5(FakeMT5):
         return self.init_ok
 
 
-def test_exact_path_mode_never_calls_initialize_without_the_path_across_failures_and_retries(analysis_exe):
-    other = r"C:\Other\MT5\terminal64.exe"
+
+@pytest.mark.parametrize("scenario", ["absent", "shared_only", "wrong_path", "multiple", "launch", "init_fails",
+                                      "wrong_folder", "ok"])
+def test_exact_path_mode_makes_at_most_one_attempt_and_never_a_pathless_initialize(analysis_exe, scenario):
     folder = os.path.dirname(analysis_exe)
-    # Constructor + retries walk through every failure class, then succeed.
-    lister = SeqLister(
-        [],                                            # construct: not running
-        [(17992, SHARED)],                             # retry 1: only the shared terminal
-        [(7, other)],                                  # retry 2: wrong path
-        [(1, analysis_exe), (2, analysis_exe)],        # retry 3: multiple instances
-        [(10, analysis_exe)], [(11, analysis_exe)],    # retry 4: pre PID 10, post PID 11 -> LAUNCH_DETECTED
-        [(12, analysis_exe)], [(12, analysis_exe)],    # retry 5: attaches
-    )
-    mt5 = StrictFakeMT5(analysis_exe, info_path=folder)
-    b = _MetaTrader5Backend(path=analysis_exe, mt5_module=mt5, lister=lister)
-    b.REATTACH_INTERVAL = 0.0
-    seen = [b.attach_error["class"]]
-    for _ in range(5):
+    listers = {
+        "absent": SeqLister([]), "shared_only": SeqLister([(17992, SHARED)]),
+        "wrong_path": SeqLister([(7, r"C:\Other\MT5\terminal64.exe")]),
+        "multiple": SeqLister([(1, analysis_exe), (2, analysis_exe)]),
+        "launch": SeqLister([(10, analysis_exe)], [(11, analysis_exe)]),
+        "init_fails": SeqLister([(12, analysis_exe)]), "wrong_folder": SeqLister([(12, analysis_exe)]),
+        "ok": SeqLister([(12, analysis_exe)]),
+    }
+    fake_kw = {"info_path": os.path.dirname(SHARED) if scenario == "wrong_folder" else folder,
+               "init_ok": scenario != "init_fails"}
+    mt5 = StrictFakeMT5(analysis_exe, **fake_kw)
+    b = _MetaTrader5Backend(path=analysis_exe, mt5_module=mt5, lister=listers[scenario])
+    for _ in range(5):                                   # later calls never retry the connection
         b.call("terminal_info")
-        seen.append("OK" if b.attached else b.attach_error["class"])
-    assert seen == ["TERMINAL_NOT_RUNNING", "TERMINAL_NOT_RUNNING", "TERMINAL_NOT_RUNNING", "MULTIPLE_INSTANCES",
-                    "LAUNCH_DETECTED", "OK"]
+        b.call("last_error")
     inits = mt5.initialize_calls()
-    assert len(inits) == 2 and all(c == ("initialize", (), {"path": analysis_exe}) for c in inits)
+    assert b.attach_attempts == 1 and len(inits) <= 1
+    assert all(c == ("initialize", (), {"path": analysis_exe}) for c in inits)
+    assert b.attached is (scenario == "ok")
+    expected_init = scenario in ("launch", "init_fails", "wrong_folder", "ok")
+    assert len(inits) == (1 if expected_init else 0)
 
 
-def test_exact_path_mode_with_failed_initialize_and_wrong_folder_retries_never_drops_the_path(analysis_exe):
+
+def test_failed_initialize_and_wrong_folder_are_not_retried(analysis_exe):
     for fake_kw, cls in (({"init_ok": False}, "INITIALIZE_FAILED"),
                          ({"info_path": os.path.dirname(SHARED)}, "WRONG_TERMINAL")):
         mt5 = StrictFakeMT5(analysis_exe, **fake_kw)
         b = _MetaTrader5Backend(path=analysis_exe, mt5_module=mt5, lister=lister_of((4242, analysis_exe)))
-        b.REATTACH_INTERVAL = 0.0
         for _ in range(3):
             b.call("symbol_info_tick", "BITCOIN")
             b.call("last_error")
         assert b.attach_error["class"] == cls
-        assert mt5.initialize_calls() and all(c[1] == () and c[2] == {"path": analysis_exe}
-                                              for c in mt5.initialize_calls())
+        assert mt5.initialize_calls() == [("initialize", (), {"path": analysis_exe})]
 
 
 def test_invalid_path_value_never_reaches_initialize_even_after_retries(tmp_path):
     bad = str(tmp_path / "nope" / "terminal64.exe")
     mt5 = StrictFakeMT5(bad)
     b = _MetaTrader5Backend(path=bad, mt5_module=mt5, lister=lister_of((17992, SHARED)))
-    b.REATTACH_INTERVAL = 0.0
     for _ in range(5):
         b.call("terminal_info")
     assert mt5.initialize_calls() == []

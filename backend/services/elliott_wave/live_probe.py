@@ -107,12 +107,17 @@ def check_attached_terminal(port: ReadOnlyMT5Port, gate: Dict[str, Any], symbol:
         raise Refused(f"Terminal not attached ({status.get('state')}: {status.get('reason') or status.get('error')}).")
     if status.get("connected") is not True:
         raise Refused("Terminal is not connected to its broker server.")
+    if gate.get("mode") == "EXACT_PATH":
+        health = port.isolation_health() or {}
+        if not (health.get("containment") or {}).get("contained"):
+            raise Refused("Exact-path mode requires a worker in verified launch containment (Job Object).")
     if status.get("trade_allowed") is not False:
         raise Refused("Terminal Algo Trading is enabled or unknown (trade_allowed must be False). "
                       "This tool never changes it.")
     if port.symbol_visible(symbol) is not True:
         raise Refused(f"{symbol} is not visible in Market Watch (or not found). Nothing is selected by this tool.")
-    return {k: status.get(k) for k in ("state", "build", "connected", "trade_allowed", "tradeapi_disabled", "package")}
+    return {k: status.get(k) for k in ("state", "build", "connected", "trade_allowed", "tradeapi_disabled", "package",
+                                       "isolation")}
 
 
 def sample_ticks(port: ReadOnlyMT5Port, symbol: str, samples: int, interval: float,

@@ -43,6 +43,56 @@ Possible mitigations (not implemented; operator decision):
 
 Per the operator's rule, **the live probe must not run until this blocker is explicitly accepted or otherwise resolved.**
 
+## 1b. Launch containment and one-shot mode (implemented; replaces the race blocker's mitigation options)
+
+**Deployment decision: Option A.** A separate Windows PC or cloud Windows VPS runs both the analysis terminal and the Elliott worker. Nothing runs on the PC that hosts the :8000 backend.
+
+In exact-path mode (`TRADEPILOT_ELLIOTT_MT5_PATH` set) the worker, **before importing MetaTrader5**:
+
+1. Refuses if MetaTrader5 is already imported.
+2. Refuses a **packaged (MSIX / Microsoft Store) Python**, detected by `GetCurrentPackageFullName` returning anything other than 15700.
+3. Creates an anonymous job with `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`: `LimitFlags = 0x8` (`JOB_OBJECT_LIMIT_ACTIVE_PROCESS` only; no `BREAKAWAY_OK` 0x800, no `SILENT_BREAKAWAY_OK` 0x1000) and `ActiveProcessLimit = 1`. It then assigns itself to the job.
+4. Verifies the job by reading it back from Windows: `IsProcessInJob` is true, the flags are exactly 0x8, the limit is 1, and `ActiveProcesses` is 1.
+5. Runs the **launch canary**: `%SystemRoot%\System32\cmd.exe /c exit 0` must be refused by CreateProcess with WinError 1816. A created canary is killed and the worker refuses to continue.
+6. On any failure it sends `CONTAINMENT_FAILED` and calls `os._exit(3)`. As a second check, the parent refuses any exact-path worker that does not report verified containment.
+
+**One-shot:** an exact-path gateway starts at most **one** worker (later starts give `ONE_SHOT_EXHAUSTED`), and the backend never re-attaches. One `live_probe` run therefore makes at most one connection attempt. In exact-path mode the probe also refuses unless the isolation health reports verified containment. Legacy mode (variable unset) is unchanged: no containment and unlimited worker starts.
+
+### Empirical results (this PC, Windows 11 build 26300, 2026-12-25; harmless marker children, no MT5)
+
+| Interpreter | Mode | Normal child | Breakaway child | Canary |
+|---|---|---|---|---|
+| python.org 3.12.10 (not packaged) | control | created, exit 0, **marker written** | created, exit 0, **marker written** | — |
+| python.org 3.12.10 | job only | **CreateProcess failed, WinError 1816**; no marker | **WinError 5**; no marker | — |
+| python.org 3.12.10 | full (production) | WinError 1816; no marker | WinError 5; no marker | BLOCKED (1816) |
+| Store Python 3.12 (packaged, the venv here) | job only | **created, exit 0, marker written** (not counted in the job) | WinError 5; no marker | — |
+| Store Python 3.12 | full (production) | refused before any job or child: "Packaged (MSIX / Microsoft Store) Python…" | — | — |
+
+What this establishes:
+- With a standard interpreter, Windows refused to create the over-limit child at all. Microsoft documents the outcome only as "the process is terminated". The observed behaviour was stronger, and the canary re-checks it on every worker start.
+- Children of a packaged Python that live outside the package escaped the job. Exact-path mode therefore **cannot run on this PC's venv**, by design, and the deployment machine must use python.org Python.
+
+### Remaining limitations
+1. These results are from one machine and one Windows build. On the deployment machine they are re-checked at every worker start by the canary, but MetaTrader5's own launch path has not been observed. That would need a deliberate, approved test there: terminal not running, contained worker calls `initialize(path)`, expect `False` and no new terminal process.
+2. Job objects cover processes created by the contained process. A launch done on its behalf by another process (a broker or service) would not be covered. The static strings of `_core.pyd` show `CreateProcessW` and no ShellExecute, but this cannot be proven from a closed binary.
+3. If the terminal exits at the instant of attachment, the expected outcome is a failed connection (no launch). The run ends, and the operator starts a new confirmed run.
+4. The parent's second check, rejecting an exact-path worker that reports no containment, is verified by code review only; a real worker cannot be made to skip containment.
+5. Exact-path mode on a shared, long-running gateway (API or scanner) is also one-shot for the life of that process.
+
+### Recommended deployment (Option A)
+
+| Item | Minimum | Recommended |
+|---|---|---|
+| OS | Windows 10/11 Pro or Windows Server 2019+ (64-bit), fully patched | Windows Server 2022 or 2025 |
+| CPU / RAM | 2 vCPU / 4 GB | 2–4 vCPU / 8 GB (if the full scanner or backend also runs there) |
+| Disk | 60 GB SSD | 80 GB SSD |
+| Python | **python.org 3.12 x64, not the Microsoft Store build**, with a venv created from it | Same; MetaTrader5 package pinned to 5.0.6231 |
+| MT5 | One portable Alpari install at `C:\MT5\Alpari-Analysis`, investor login, Algo Trading off, Market Watch = BITCOIN | No other MT5 installs on the machine |
+| Clock | Windows Time service syncing (the offset measurement assumes an accurate host UTC clock) | — |
+| Access | RDP restricted by IP allowlist or VPN, strong password and MFA; outbound internet only; no inbound TradePilot API | A dedicated non-admin Windows user runs the terminal and the worker |
+| Software | A clone of this branch at a reviewed commit; only `live_probe` and later the scanner; **no execution service, no master password, no production database** | — |
+| Data flow | Probe writes `live_probe_report.json`, copied back manually | — |
+
 ## 2. Manual installation (operator only)
 
 Do not type any password into chat, files or scripts. Claude never reads, prints or stores credentials.
@@ -81,5 +131,6 @@ Set-Location "C:\Users\Athul T V\TradePilot-AI-worktrees\elliott-wave-intelligen
 | Suite | Result |
 |---|---|
 | `test_terminal_path_isolation.py` (new: wrong path, missing, multiple, disconnected, launch race, wrong folder, re-attach, legacy, guard, shared override, probe gate) | 31 passed |
+| `test_process_containment.py` (empirical marker children, job flags, breakaway refusal, packaged-Python refusal, canary, fail-closed steps, worker exit, one-shot, legacy) | 25 passed |
 | Targeted (path, probe, isolation, read-only boundary) | 124 passed |
 | Full repository | **1668 passed**, 0 failed |

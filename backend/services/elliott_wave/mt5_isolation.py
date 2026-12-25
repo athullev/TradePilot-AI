@@ -38,8 +38,10 @@ explicitly.
 
 With ``TRADEPILOT_ELLIOTT_MT5_PATH`` set (Elliott worker only), the worker targets EXACTLY that
 terminal: it connects only if one process runs from that executable path, verifies the connection
-afterwards, never starts a terminal and never falls back to a path-less connection
-(``terminal_locator``).
+afterwards and never falls back to a path-less connection (``terminal_locator``). In that mode the
+worker first enters a Windows Job Object that allows no additional process (``process_containment``)
+and exits if that cannot be verified, before MetaTrader5 is imported; and the gateway is one-shot:
+one worker, one connection attempt, no re-attach.
 """
 
 from __future__ import annotations
@@ -93,12 +95,12 @@ def _plain(value: Any) -> Any:
 class _MetaTrader5Backend:
     """
     ``path`` (from TRADEPILOT_ELLIOTT_MT5_PATH) selects EXACT-PATH mode: connect only to the one
-    running terminal at that executable path, never start one, never fall back to a path-less
-    connection (see ``terminal_locator``). Without it the legacy path-less attachment is used.
+    running terminal at that executable path, never fall back to a path-less connection (see
+    ``terminal_locator``), and make exactly ONE connection attempt per worker (no re-attach). The
+    worker process is already inside its launch-containment job when this runs (``_worker_main``).
+    Without a path the legacy path-less attachment is used.
     ``mt5_module`` and ``lister`` are injection points for tests only.
     """
-
-    REATTACH_INTERVAL = 5.0
 
     def __init__(self, path: Optional[str] = None, mt5_module: Any = None,
                  lister: Optional[Callable[[], Any]] = None) -> None:
@@ -118,13 +120,13 @@ class _MetaTrader5Backend:
         self.path = path
         self.lister = lister
         self.attach_error: Optional[Dict[str, Any]] = None
-        self._last_attempt = 0.0
+        self.attach_attempts = 0
         self.attached = False
         self._attach()
 
     def _attach(self) -> None:
         """Attach to the already-running, already-logged-in terminal. No credentials are ever passed."""
-        self._last_attempt = _time.monotonic()
+        self.attach_attempts += 1
         if self.path is None:
             self.attached = bool(self.mt5.initialize())
             return
@@ -162,9 +164,7 @@ class _MetaTrader5Backend:
                 if hasattr(self.mt5, f"TIMEFRAME_{n}")}
 
     def call(self, name: str, *args: Any) -> Any:
-        if not self.attached and self.path is not None \
-                and _time.monotonic() - self._last_attempt >= self.REATTACH_INTERVAL:
-            self._attach()           # exact-path mode: re-checked every time, so still never launches
+        # No automatic re-attach in any mode: a failed attachment stays failed for this worker.
         if not self.attached:
             if name == "last_error":
                 if self.attach_error is not None:
@@ -191,12 +191,30 @@ def real_backend_spec() -> Tuple[str, str, Dict[str, Any]]:
     return REAL_BACKEND if path is None else (REAL_BACKEND[0], REAL_BACKEND[1], {"path": path})
 
 
+def _contain_or_exit(conn: Any, kwargs: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """
+    EXACT-PATH mode (a ``path`` in the backend kwargs): enter and verify the launch-containment job
+    BEFORE anything imports MetaTrader5. On any failure, report and terminate the worker immediately.
+    """
+    if kwargs.get("path") is None:
+        return None
+    try:
+        from .process_containment import enter_launch_containment
+        return enter_launch_containment()
+    except Exception as error:
+        try:
+            conn.send(("init_error", f"CONTAINMENT_FAILED: {type(error).__name__}: {str(error)[:250]}"))
+        finally:
+            os._exit(3)
+
+
 def _worker_main(conn: Any, backend_spec: Tuple[str, str, Dict[str, Any]]) -> None:
     module, factory, kwargs = backend_spec
+    containment = _contain_or_exit(conn, kwargs)
     try:
         backend = getattr(importlib.import_module(module), factory)(**kwargs)
         consts = backend.constants() if hasattr(backend, "constants") else {}
-        conn.send(("ready", consts))
+        conn.send(("ready", consts, containment))
     except Exception as error:  # pragma: no cover - reported to the parent
         conn.send(("init_error", f"{type(error).__name__}: {error}"))
         return
@@ -237,8 +255,14 @@ class IsolatedMT5Gateway:
                  call_timeout: float = 10.0, start_timeout: float = 30.0, min_interval: float = 0.05,
                  backoff_initial: float = 5.0, backoff_max: float = 300.0, max_retries: int = 1,
                  offset_hours: Optional[float] = None, clock: Callable[[], float] = _time.monotonic,
-                 allow_in_tests: bool = False):
+                 allow_in_tests: bool = False, max_worker_starts: Optional[int] = None):
         self.backend_spec = backend_spec
+        self.exact_path = bool((backend_spec[2] or {}).get("path"))
+        # One-shot: in EXACT-PATH mode a gateway starts at most ONE worker, so one operator-confirmed run
+        # makes at most one connection attempt. A crash or timeout is not followed by a new attempt.
+        self.max_worker_starts = 1 if self.exact_path else max_worker_starts
+        self.worker_start_attempts = 0
+        self.containment: Optional[Dict[str, Any]] = None
         self.call_timeout = call_timeout
         self.start_timeout = start_timeout
         self.min_interval = min_interval
@@ -270,6 +294,10 @@ class IsolatedMT5Gateway:
 
     def _start(self) -> None:
         self._guard_tests()
+        if self.max_worker_starts is not None and self.worker_start_attempts >= self.max_worker_starts:
+            raise IsolationError("ONE_SHOT_EXHAUSTED", "Exact-path mode allows one connection attempt per run; "
+                                 "start a new operator-confirmed run.", transient=False)
+        self.worker_start_attempts += 1
         ctx = mp.get_context("spawn")
         parent, child = ctx.Pipe()
         proc = ctx.Process(target=_worker_main, args=(child, self.backend_spec), name="elliott-mt5-worker",
@@ -279,10 +307,19 @@ class IsolatedMT5Gateway:
         if not parent.poll(self.start_timeout):
             self._kill(proc)
             raise IsolationError("WORKER_START_TIMEOUT", f"MT5 worker did not start within {self.start_timeout}s.")
-        kind, payload = parent.recv()
+        msg = parent.recv()
+        kind, payload = msg[0], msg[1]
         if kind != "ready":
             self._kill(proc)
-            raise IsolationError("WORKER_INIT_FAILED", str(payload)[:300])
+            text = str(payload)[:300]
+            if text.startswith("CONTAINMENT_FAILED"):
+                raise IsolationError("CONTAINMENT_FAILED", text, transient=False)
+            raise IsolationError("WORKER_INIT_FAILED", text)
+        containment = msg[2] if len(msg) > 2 else None
+        if self.exact_path and not (containment or {}).get("contained"):
+            self._kill(proc)        # defence in depth: never use an uncontained exact-path worker
+            raise IsolationError("CONTAINMENT_FAILED", "Worker did not report verified containment.", False)
+        self.containment = containment
         self._proc, self._conn = proc, parent
         self.client = _Constants(payload or {})
         self.stats["worker_restarts"] += 1
@@ -334,7 +371,10 @@ class IsolatedMT5Gateway:
                 "call_timeout": self.call_timeout, "min_interval": self.min_interval,
                 "stats": dict(self.stats), "last_failure": self.last_failure,
                 "worker_pid_running": bool(self._proc is not None and self._proc.is_alive()),
-                "terminal_target": "EXACT_PATH" if (self.backend_spec[2] or {}).get("path") else "AUTO"}
+                "terminal_target": "EXACT_PATH" if self.exact_path else "AUTO",
+                "containment": self.containment,
+                "one_shot": None if self.max_worker_starts is None else {
+                    "max_worker_starts": self.max_worker_starts, "attempts": self.worker_start_attempts}}
 
     def call_nowait(self, name: str, *args: Any) -> Any:
         """
