@@ -288,7 +288,7 @@ Update the variable and restart the backend.
 configuration error.
 
 
-## Crypto registry and data engine
+## Crypto registry, data engine and analysis
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -297,5 +297,11 @@ configuration error.
 | `TRADEPILOT_CRYPTO_REGISTRY_NAMESPACE` | `default` | Namespace in stable instrument IDs |
 | `TRADEPILOT_CRYPTO_DATA_DB_PATH` | `crypto_market_data.db` next to the platform database | Data engine store (candles, streams, health, spreads, events) |
 | `TRADEPILOT_CRYPTO_DATA_ENABLED` | `0` | The operator runner `python -m services.crypto_data.run` refuses to start unless this is `1`; it contacts the configured terminal, so it requires approval |
+| `TRADEPILOT_CRYPTO_ANALYSIS_ENABLED` | `0` | The crypto Elliott analysis runner `python -m services.elliott_wave.run_crypto_analysis` refuses to start unless this is `1`. It reads stored candles and writes the Elliott store (`TRADEPILOT_ELLIOTT_DB_PATH`); it never contacts MT5 |
 
-APIs: `/api/v1/crypto/instruments` (registry; only the flags PUT for analysis and paper needs the API key) and `/api/v1/crypto/data` (GET only). Details: `docs/crypto/`.
+APIs:
+- `/api/v1/crypto/instruments` (registry; only the flags PUT for analysis and paper needs the API key);
+- `/api/v1/crypto/data` (GET only);
+- `/api/v1/crypto/analysis` (GET only; 503 when `TRADEPILOT_ELLIOTT_WAVE=0`).
+
+Details: `docs/crypto/`.

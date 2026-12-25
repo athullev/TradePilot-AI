@@ -922,3 +922,12 @@ app.include_router(crypto_registry_router)
 from api_crypto_data import router as crypto_data_router  # noqa: E402
 
 app.include_router(crypto_data_router)
+
+
+# --------------------------------------------------
+# MULTI-INSTRUMENT CRYPTO ELLIOTT ANALYSIS (read-only)
+# --------------------------------------------------
+
+from api_crypto_analysis import router as crypto_analysis_router  # noqa: E402
+
+app.include_router(crypto_analysis_router)

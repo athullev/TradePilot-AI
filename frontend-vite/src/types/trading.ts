@@ -7,6 +7,7 @@ export type NavPageId =
   | 'strategies'
   | 'order-flow'
   | 'elliott-wave'
+  | 'crypto-analysis'
   | 'alerts'
   | 'trade-monitor'
   | 'analytics'

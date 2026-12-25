@@ -379,12 +379,12 @@ def emit(event: Dict[str, Any], now: Optional[datetime] = None) -> Dict[str, Any
         cur = c.execute(
             "INSERT INTO ew_alerts (alert_key, condition_key, category, severity, symbol, timeframe, profile, snapshot_id, "
             "scenario_id, evidence, condition, title, message, preview, event_time, knowledge_time, created_at, state, "
-            "priority, expires_at, baseline) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "priority, expires_at, baseline, instrument_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (alert_key, event["condition_key"], event["category"], event["severity"], event.get("symbol"),
              event.get("timeframe"), event.get("profile"), event.get("snapshot_id"), event.get("scenario_id"),
              json.dumps(event.get("evidence", [])), event["condition"], event["title"], event["message"],
              int(bool(event.get("preview"))), event.get("event_time"), event.get("knowledge_time"), now.isoformat(),
-             state, priority(event), expires_at(event, now), int(baseline)))
+             state, priority(event), expires_at(event, now), int(baseline), event.get("instrument_id")))
         alert_id = cur.lastrowid
         _audit(c, alert_id, None, state, "first snapshot of stream (pre-existing condition)" if baseline else None)
         if baseline:
@@ -522,7 +522,8 @@ def delivery_diagnostics() -> Dict[str, Any]:
 
 def feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe: Optional[str] = None,
          state: Optional[str] = None, unread_only: bool = False, include_preview: bool = True,
-         limit: int = 100, offset: int = 0, active_only: bool = True, priority_max: Optional[int] = None) -> Dict[str, Any]:
+         limit: int = 100, offset: int = 0, active_only: bool = True, priority_max: Optional[int] = None,
+         instrument_id: Optional[str] = None) -> Dict[str, Any]:
     """
     Default view: active alerts (NEW, READ, ACKNOWLEDGED, due SNOOZED). Baseline, expired, superseded
     and resolved alerts remain queryable with ``state=`` or ``active_only=False``.
@@ -537,7 +538,8 @@ def feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe
     if priority_max is not None:
         where.append("priority<=?")
         args.append(int(priority_max))
-    for col, val in (("category", category), ("symbol", symbol), ("timeframe", timeframe), ("state", state)):
+    for col, val in (("category", category), ("symbol", symbol), ("timeframe", timeframe), ("state", state),
+                     ("instrument_id", instrument_id)):
         if val:
             where.append(f"{col}=?")
             args.append(val)

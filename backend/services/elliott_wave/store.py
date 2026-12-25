@@ -22,13 +22,15 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 DB_ENV_VAR = "TRADEPILOT_ELLIOTT_DB_PATH"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Additive migrations (never destructive): columns added to existing tables, applied once per file.
 MIGRATIONS = (
     ("ew_alerts", "priority", "INTEGER NOT NULL DEFAULT 3"),
     ("ew_alerts", "expires_at", "TEXT"),
     ("ew_alerts", "baseline", "INTEGER NOT NULL DEFAULT 0"),
+    # Schema 3 (crypto Slice 3): alerts derived from instrument-keyed crypto analysis carry the stable ID.
+    ("ew_alerts", "instrument_id", "TEXT"),
 )
 AUDIT_SCHEMA = """
 CREATE TABLE IF NOT EXISTS ew_alert_audit (
@@ -40,6 +42,34 @@ CREATE TABLE IF NOT EXISTS ew_alert_audit (
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_ew_alert_audit_alert ON ew_alert_audit(alert_id);
+
+-- Schema 3: multi-instrument crypto analysis (keyed by stable instrument ID, never by symbol alone).
+CREATE TABLE IF NOT EXISTS ew_ci_streams (
+    instrument_id TEXT NOT NULL, timeframe TEXT NOT NULL, symbol TEXT NOT NULL, category TEXT,
+    status TEXT NOT NULL, reason TEXT, actionable INTEGER NOT NULL DEFAULT 0,
+    last_bar_time INTEGER, knowledge_time INTEGER, window_start INTEGER,
+    latest_snapshot_id TEXT, analysis_digest TEXT, data_status TEXT, data_score REAL,
+    summary TEXT, updated_at TEXT NOT NULL,
+    PRIMARY KEY (instrument_id, timeframe)
+);
+CREATE TABLE IF NOT EXISTS ew_ci_snapshots (
+    snapshot_id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL, symbol TEXT NOT NULL, timeframe TEXT NOT NULL,
+    knowledge_time INTEGER, source_end INTEGER, analysis_digest TEXT NOT NULL, analysis_status TEXT NOT NULL,
+    actionable INTEGER NOT NULL, output_hash TEXT NOT NULL, engine_version TEXT NOT NULL, source_kind TEXT NOT NULL,
+    payload TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ew_ci_snap ON ew_ci_snapshots(instrument_id, timeframe, knowledge_time);
+CREATE TABLE IF NOT EXISTS ew_ci_scenarios (
+    revision_id TEXT PRIMARY KEY, instrument_id TEXT NOT NULL, scenario_id TEXT NOT NULL, snapshot_id TEXT NOT NULL,
+    symbol TEXT NOT NULL, timeframe TEXT NOT NULL, profile TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL,
+    knowledge_time INTEGER, payload TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ew_ci_scen ON ew_ci_scenarios(instrument_id, timeframe, knowledge_time);
+CREATE TABLE IF NOT EXISTS ew_ci_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, instrument_id TEXT NOT NULL, symbol TEXT NOT NULL, timeframe TEXT,
+    kind TEXT NOT NULL, detail TEXT NOT NULL, at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ew_ci_events ON ew_ci_events(instrument_id, id);
 """
 
 _lock = threading.RLock()

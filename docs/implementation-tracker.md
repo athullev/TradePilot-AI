@@ -76,5 +76,11 @@ Full guide: `docs/trading-platform.md`. Open items needing the owner:
 - [x] Slice 1: crypto instrument discovery and registry (classification evidence, stable IDs, exact symbols, contract storage, hidden symbols as `DISCOVERED_NOT_SELECTED`, change history, analysis and paper flags, demo execution locked off, read API). Synthetic data only; see `docs/crypto/CRYPTO_INSTRUMENT_REGISTRY.md`.
 - [x] Slice 2: multi-crypto data engine (M1–D1 streams per instrument, validation, session profiles, freshness vs closures, spread anomalies, health and quality scores, recovery with backfill, isolation, registry write-back, read-only API, gated runner). Synthetic data only; see `docs/crypto/CRYPTO_DATA_ENGINE.md`.
 - [x] Final hardening of Slices 1–2: reads never create databases; long-outage discontinuities labelled instead of counted as missing; stopped streams marked NOT_COLLECTED and resumed on re-addition; quote-based spread baseline; runner stops on a spent one-shot gateway; quality and per-stream endpoints. Overview: `docs/crypto/README.md`.
-- [ ] Slice 3: per-instrument Elliott Wave and the registry dashboard views
+- [x] Slice 3: multi-instrument Elliott Wave analysis. The existing engine runs per instrument and timeframe on `crypto_market_data.db` candles, with:
+  - instrument-keyed snapshots, scenario history and events (Elliott store schema 3);
+  - a data-quality gate, `INSUFFICIENT_DATA`, and no-look-ahead higher-timeframe context with conflicts reported;
+  - analytical alerts carrying the instrument ID;
+  - a read-only analysis API and a disabled-by-default runner that never contacts MT5;
+  - the Crypto Elliott dashboard (overview, explorer, scanner, instrument detail).
+  Synthetic data only; see `docs/crypto/CRYPTO_ELLIOTT_ANALYSIS.md`.
 - [ ] Roadmap phases 10–16 with multi-crypto scope (execution default to become `DISABLED` in the execution-engine phase)

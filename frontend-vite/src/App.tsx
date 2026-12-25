@@ -28,6 +28,7 @@ import { TradeMonitorPage } from './pages/TradeMonitorPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 // Loaded on demand: keeps the Elliott Wave analysis UI out of the initial bundle.
 const ElliottWavePage = lazy(() => import('./pages/ElliottWavePage').then((m) => ({ default: m.ElliottWavePage })));
+const CryptoAnalysisPage = lazy(() => import('./pages/CryptoAnalysisPage').then((m) => ({ default: m.CryptoAnalysisPage })));
 
 const SETTINGS_STORAGE_KEY = 'tradepilot_settings_v1';
 
@@ -136,6 +137,12 @@ export default function App() {
         return (
           <Suspense fallback={<p className="p-4 text-xs text-[#9A958B]">Loading Elliott Wave analysis…</p>}>
             <ElliottWavePage />
+          </Suspense>
+        );
+      case 'crypto-analysis':
+        return (
+          <Suspense fallback={<p className="p-4 text-xs text-[#9A958B]">Loading crypto analysis…</p>}>
+            <CryptoAnalysisPage />
           </Suspense>
         );
       case 'alerts':
