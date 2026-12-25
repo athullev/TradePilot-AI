@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .broker_time import BrokerClock, bar_complete, classify_freshness, clock_from_env
 from .mt5_isolation import IsolationError
 from .records import Bar
+from .session_gaps import SessionSchedule, classify_gaps, session_aware
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +291,14 @@ class ReadOnlyMT5Port:
             return None
         return bool(_as_dict(info).get("visible"))
 
+    def symbol_details(self, symbol: str) -> Optional[Dict[str, Any]]:
+        """Contract metadata (``SYMBOL_FIELDS`` plus category) for one symbol; None if unavailable."""
+        try:
+            info = self._call("symbol_info", symbol)
+        except IsolationError:
+            return None
+        return symbol_metadata(info) if info is not None else None
+
     def quote(self, symbol: str) -> Dict[str, Any]:
         try:
             tick = self._call("symbol_info_tick", symbol)
@@ -436,21 +445,30 @@ def _is_weekend_closure(start: int, end: int, seconds: int) -> bool:
 
 
 def quality_report(result: RatesResult, now: Optional[float] = None, advanced: Optional[bool] = None,
-                   quote_live_seconds: Optional[float] = None) -> Dict[str, Any]:
+                   quote_live_seconds: Optional[float] = None, category: Optional[str] = None,
+                   session_schedule: Optional[SessionSchedule] = None) -> Dict[str, Any]:
     """
     Requested vs received history, gaps, integrity counters and freshness (Phase 3). Gaps on closed
     markets are reported, not judged. ``now`` is the host UTC clock; ``advanced`` says whether the
     stream's last completed bar moved since the previous pass.
+
+    For session-aware categories (crypto) gaps are classified from the series' own weekly session
+    profile and an optional declared broker schedule (``session_gaps``), instead of the weekend rule.
     """
     bars = result.bars
     seconds = TIMEFRAME_SECONDS.get(result.timeframe, 0)
     gaps, closures = [], 0
-    for a, b in zip(bars, bars[1:]):
-        if seconds and b.time - a.time > seconds and result.timeframe not in ("MN1", "W1"):
-            if _is_weekend_closure(a.time, b.time, seconds):
-                closures += 1
-                continue
-            gaps.append({"from": a.time, "to": b.time, "missing_bars": (b.time - a.time) // seconds - 1})
+    sessions = None
+    if session_aware(category) and seconds and result.timeframe not in ("MN1", "W1"):
+        sessions = classify_gaps([b.time for b in bars], seconds, session_schedule)
+        gaps = list(sessions["missing"])     # only genuine missing bars count as gaps
+    else:
+        for a, b in zip(bars, bars[1:]):
+            if seconds and b.time - a.time > seconds and result.timeframe not in ("MN1", "W1"):
+                if _is_weekend_closure(a.time, b.time, seconds):
+                    closures += 1
+                    continue
+                gaps.append({"from": a.time, "to": b.time, "missing_bars": (b.time - a.time) // seconds - 1})
     bad = sum(1 for b in bars if not (b.low <= min(b.open, b.close) <= max(b.open, b.close) <= b.high))
     last = bars[-1].time if bars else None
     stale = None
@@ -468,7 +486,7 @@ def quality_report(result: RatesResult, now: Optional[float] = None, advanced: O
     elif now is not None and last is not None and seconds:
         stale = (now - (last + seconds)) > 3 * seconds
         freshness = "STALE" if stale else "FRESH"
-    return {"requested": result.requested, "received": result.received, "completed": len(bars),
+    report = {"requested": result.requested, "received": result.received, "completed": len(bars),
             "first": bars[0].time if bars else None, "last": last, "gaps": len(gaps), "gap_sample": gaps[:10],
             "last_gap": gaps[-1] if gaps else None,
             "weekend_closures": closures,
@@ -480,3 +498,11 @@ def quality_report(result: RatesResult, now: Optional[float] = None, advanced: O
             "dst_flags": result.dst_flags, "duplicates_collapsed": result.duplicates_collapsed,
             "broker_clock": (result.broker_clock or BrokerClock()).describe(),
             "terminal_limited": result.received < result.requested}
+    if sessions is not None:
+        # The weekend rule is not applied, so no gap is a "weekend closure" by assumption.
+        report["weekend_closures"] = None
+        report["scheduled_breaks"] = len(sessions["breaks"])
+        report["unverified_gaps"] = len(sessions["unverified"])
+        report["unverified_gap_sample"] = sessions["unverified"][:10]
+        report["session_evidence"] = sessions["evidence"]
+    return report

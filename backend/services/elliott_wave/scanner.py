@@ -400,7 +400,8 @@ class Scanner:
             # A quote is "current" by the scanner's existing rule (quote_stale_bars x fastest scanned
             # timeframe), the same on every timeframe: a D1 stream is not live because D1 bars are long.
             live_window = cfg.quote_stale_bars * min(TIMEFRAME_SECONDS[t] for t in tfs)
-            q = quality_report(result, now=self.clock(), advanced=advanced, quote_live_seconds=live_window)
+            q = quality_report(result, now=self.clock(), advanced=advanced, quote_live_seconds=live_window,
+                               category=spec.category)
             gap = q.get("last_gap")
             if gap and prev_stream.get("last_bar") is not None and gap["to"] > prev_stream["last_bar"]:
                 self._run_health["new_gaps"].append(f"{symbol} {tf} ({gap['missing_bars']} bar(s))")
