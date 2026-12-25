@@ -133,6 +133,8 @@ class ScannerConfig:
     # download that stalls a shared terminal). True restores the old behaviour.
     hidden_symbol_history: bool = False
     lease_ttl_seconds: float = 900.0
+    # Phase 4: stop a batch (checkpoint kept) when the process working set exceeds this many MB; 0 = off.
+    max_memory_mb: float = 2048.0
 
     def as_dict(self) -> Dict[str, Any]:
         return {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.__dict__.items()}
@@ -205,6 +207,7 @@ class Scanner:
         self._busy = threading.Lock()
         self._owner = f"{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.progress: Dict[str, Any] = {"state": "IDLE"}
+        self.metrics: Dict[str, Any] = {}
         self._run_health: Dict[str, List[str]] = {"new_gaps": [], "no_history": []}
 
     # ---------------- discovery ----------------
@@ -219,8 +222,15 @@ class Scanner:
         if not result["ok"]:
             return {"ok": False, "error": result.get("error")}
         changes = store.upsert_instruments(result["symbols"], metadata_hash)
+        # Eligibility for the whole universe: one read and one write transaction (Phase 4: previously
+        # two store connections per symbol, i.e. ~26,000 commits for a 13,040-symbol universe).
+        rows = {r["symbol"]: r for r in store.list_instruments(limit=1_000_000)["items"]}
+        updates = []
         for sym in result["symbols"]:
-            self._eligibility(sym)
+            decided = self._eligibility_decision(sym, rows.get(sym["name"]))
+            if decided is not None:
+                updates.append((sym["name"],) + decided)
+        store.set_instrument_states(updates)
         if any(changes.values()):
             parts = ", ".join(f"{k}: {len(v)}" for k, v in changes.items() if v)
             alerts.emit(alerts.data_event("DATA_HEALTH", "info", f"Symbol universe changed ({parts}).",
@@ -235,9 +245,17 @@ class Scanner:
                 "complete": result["complete"]}
 
     def _eligibility(self, meta: Dict[str, Any]) -> str:
+        row = store.get_instrument(meta["name"])
+        decided = self._eligibility_decision(meta, row)
+        if decided is None:
+            return row["state"]
+        store.set_instrument_state(meta["name"], *decided)
+        return decided[0]
+
+    def _eligibility_decision(self, meta: Dict[str, Any], row: Optional[Dict[str, Any]]) -> Optional[Tuple[str, str]]:
+        """(state, reason) to record, or None to keep the instrument's current scan state."""
         sym = meta["name"]
         cfg = self.config
-        row = store.get_instrument(sym)
         if row and row["excluded"]:
             state, reason = "EXCLUDED", "Excluded by operator."
         elif not any(fnmatch.fnmatchcase(sym, p) for p in cfg.include):
@@ -250,10 +268,11 @@ class Scanner:
             state, reason = "UNAVAILABLE", "No tick size or point in contract metadata."
         else:
             if row and row["state"] not in ("DISCOVERED", "EXCLUDED", "UNAVAILABLE"):
-                return row["state"]
+                return None
             state, reason = "ELIGIBLE", TRANSITIONS["ELIGIBLE"]
-        store.set_instrument_state(sym, state, reason)
-        return state
+        if row and row["state"] == state and row["state_reason"] == reason:
+            return None
+        return state, reason
 
     # ---------------- analysis ----------------
 
@@ -275,6 +294,14 @@ class Scanner:
         meta = row["metadata"]
         if row["state"] == "EXCLUDED" or not row["present"]:
             return {"symbol": symbol, "state": row["state"], "reason": row["state_reason"]}
+        if self._hidden_fast_path(meta):
+            # Market Watch restriction: no history request, recorded in one transaction (Phase 4).
+            tfs = [t for t in SCAN_ORDER if t in self.config.timeframes]
+            reason = TRANSITIONS["SELECTION_REQUIRED"] + " No history was requested."
+            store.mark_selection_required(symbol, [(stream_key(self.config, symbol, tf), tf) for tf in tfs], reason,
+                                          self.clock() + 3600)
+            return {"symbol": symbol, "state": "SELECTION_REQUIRED", "reason": reason,
+                    "timeframes": {tf: "SELECTION_REQUIRED" for tf in tfs}}
         store.set_instrument_state(symbol, "ANALYSING", TRANSITIONS["ANALYSING"])
         try:
             outcome = self._scan_symbol(symbol, meta)
@@ -293,7 +320,18 @@ class Scanner:
         store.set_instrument_state(symbol, outcome["state"], outcome.get("reason"))
         return outcome
 
+    def _hidden_fast_path(self, meta: Dict[str, Any]) -> bool:
+        return (not self.port.allow_symbol_select and not self.config.hidden_symbol_history
+                and meta.get("visible") is False)
+
     def _visible(self, symbol: str, meta: Dict[str, Any]) -> bool:
+        """
+        Market Watch visibility. Discovery metadata marking a symbol hidden is trusted without a
+        terminal call (13,000+ hidden symbols cost nothing); a symbol listed as visible is confirmed
+        with a cheap live probe, because a symbol hidden since discovery must not get history requests.
+        """
+        if meta.get("visible") is False:
+            return False
         probe = getattr(self.port, "symbol_visible", None)
         live = probe(symbol) if callable(probe) else None
         return bool(meta.get("visible")) if live is None else live
@@ -359,7 +397,10 @@ class Scanner:
                 continue
             last_t = result.bars[-1].time if result.bars else None
             advanced = None if prev_stream.get("last_bar") is None else last_t != prev_stream.get("last_bar")
-            q = quality_report(result, now=self.clock(), advanced=advanced)
+            # A quote is "current" by the scanner's existing rule (quote_stale_bars x fastest scanned
+            # timeframe), the same on every timeframe: a D1 stream is not live because D1 bars are long.
+            live_window = cfg.quote_stale_bars * min(TIMEFRAME_SECONDS[t] for t in tfs)
+            q = quality_report(result, now=self.clock(), advanced=advanced, quote_live_seconds=live_window)
             gap = q.get("last_gap")
             if gap and prev_stream.get("last_bar") is not None and gap["to"] > prev_stream["last_bar"]:
                 self._run_health["new_gaps"].append(f"{symbol} {tf} ({gap['missing_bars']} bar(s))")
@@ -372,10 +413,13 @@ class Scanner:
                 per_tf[tf] = "INSUFFICIENT_HISTORY"
                 continue
             released = store.get_setting(QUARANTINE_RELEASE + key)
+            # The previous snapshot is loaded once per stream and reused (Phase 4 profile: it was loaded
+            # twice, and is the largest read of an incremental pass).
+            prior = store.get_snapshot(prev_stream["latest_snapshot_id"]) if prev_stream.get("latest_snapshot_id") \
+                else None
             if released:
                 store.set_setting(QUARANTINE_RELEASE + key, None)   # one release authorises one revision
             elif prev_stream.get("latest_snapshot_id"):
-                prior = store.get_snapshot(prev_stream["latest_snapshot_id"])
                 changed = history_revisions(((prior or {}).get("chart") or {}).get("bars") or [], result.bars)
                 if changed:
                     when = datetime.fromtimestamp(min(changed), timezone.utc).isoformat()
@@ -386,7 +430,7 @@ class Scanner:
             if prev_stream.get("last_bar") == q["last"] and prev_stream.get("latest_snapshot_id") \
                     and prev_stream.get("state") == "ANALYSED":
                 # Incremental: no newly completed bar -> keep the published snapshot.
-                snap = store.get_snapshot(prev_stream["latest_snapshot_id"])
+                snap = prior
                 if snap is not None:
                     published[tf] = snap
                     per_tf[tf] = "ANALYSED"
@@ -402,7 +446,7 @@ class Scanner:
             snap = self.engine.analyse(StreamKey(cfg.broker, symbol, tf), spec, result.bars, forming=result.forming,
                                        timeframe_seconds=TIMEFRAME_SECONDS[tf], source_kind=source_kind,
                                        time_basis=result.time_basis, quality=q, higher_snapshots=higher or None)
-            prev_snap = store.get_snapshot(prev_stream["latest_snapshot_id"]) if prev_stream.get("latest_snapshot_id") else None
+            prev_snap = prior
             store.save_snapshot(key, snap)
             alerts.emit_all(alerts.derive_events(prev_snap, snap))
             summary = self._summary(snap)
@@ -483,18 +527,30 @@ class Scanner:
     # ---------------- batches ----------------
 
     def _queue(self) -> List[str]:
-        items = store.list_instruments(limit=100_000, include_absent=False)["items"]
+        """
+        Due symbols: Market Watch symbols first, then operator priority, then name. Two queries in
+        total (Phase 4: previously one stream query per instrument).
+        """
+        items = store.list_instruments(limit=1_000_000, include_absent=False)["items"]
+        by_symbol: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        for st in store.list_streams(limit=10_000_000)["items"]:
+            by_symbol[st["symbol"]].append(st)
         now = self.clock()
         due = []
         for it in items:
             if it["state"] in ("EXCLUDED", "UNAVAILABLE"):
                 continue
-            streams = store.list_streams(symbol=it["symbol"])["items"]
-            if streams and all((s.get("next_due_at") or 0) > now for s in streams) and \
+            streams = by_symbol.get(it["symbol"], [])
+            hidden = (it.get("metadata") or {}).get("visible") is False
+            became_visible = not hidden and it["state"] == "SELECTION_REQUIRED"   # added to Market Watch
+            if not became_visible and streams and all((s.get("next_due_at") or 0) > now for s in streams) and \
                     len(streams) >= len(self.config.timeframes):
                 continue
-            due.append((-it["priority"], it["symbol"]))
-        return [s for _, s in sorted(due)]
+            if hidden and it["state"] == "SELECTION_REQUIRED" and not self.config.hidden_symbol_history \
+                    and not self.port.allow_symbol_select:
+                continue   # recorded; nothing to do until discovery reports it in Market Watch
+            due.append((hidden, -it["priority"], it["symbol"]))
+        return [s for *_, s in sorted(due)]
 
     def run_batch(self, run_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -529,12 +585,24 @@ class Scanner:
             results = []
             self.progress = {"state": "RUNNING", "run_id": run_id, "done": cursor, "total": len(queue)}
             backoff = None
+            memory_stop = None
+            latencies: List[float] = []
+            started = _time.perf_counter()
             for sym in batch:
                 if self._stop.is_set():
                     break
+                rss = process_memory_mb()
+                if self.config.max_memory_mb and rss is not None and rss > self.config.max_memory_mb:
+                    memory_stop = {"class": "MEMORY_LIMIT", "message": f"working set {rss:.0f} MB > "
+                                                                       f"{self.config.max_memory_mb:.0f} MB"}
+                    alerts.emit(alerts.data_event("DATA_HEALTH", "warning", f"Scanner paused: {memory_stop['message']}.",
+                                                  "Elliott scanner: memory limit", key_parts=("MEMORY_LIMIT",)))
+                    break
                 store.acquire_lease("scanner", self._owner, self.config.lease_ttl_seconds, _time.time())
+                t0 = _time.perf_counter()
                 try:
                     results.append(self.scan_symbol(sym))
+                    latencies.append(_time.perf_counter() - t0)
                 except TerminalBackoff as stop:
                     backoff = stop.error   # this symbol stays at the cursor and is retried next batch
                     alerts.emit(alerts.data_event(
@@ -551,10 +619,15 @@ class Scanner:
                                   {"queue": None if finished else queue, "total": len(queue),
                                    "last_batch": [{"symbol": r["symbol"], "state": r["state"]} for r in results]},
                                   finished=finished)
-            self.progress = {"state": "IDLE" if finished else ("BACKOFF" if backoff else "PAUSED"),
-                             "run_id": run_id, "done": cursor, "total": len(queue), "backoff": backoff}
+            elapsed = _time.perf_counter() - started
+            self.metrics = batch_metrics(latencies, elapsed, results)
+            self.progress = {"state": "IDLE" if finished else ("BACKOFF" if backoff else
+                                                               ("MEMORY_LIMIT" if memory_stop else "PAUSED")),
+                             "run_id": run_id, "done": cursor, "total": len(queue), "backoff": backoff or memory_stop,
+                             "last_batch": self.metrics}
             return {"run_id": run_id, "processed": len(results), "cursor": cursor, "total": len(queue),
-                    "finished": finished, "results": results, "backoff": backoff, "busy": False}
+                    "finished": finished, "results": results, "backoff": backoff, "busy": False,
+                    "memory_limit": memory_stop, "metrics": self.metrics}
 
     def run_full(self, discover: bool = True) -> Dict[str, Any]:
         disc = self.discover() if discover else {"ok": True}
@@ -566,7 +639,7 @@ class Scanner:
         while True:
             r = self.run_batch()
             batches += 1
-            if r["finished"] or self._stop.is_set() or r.get("busy") or r.get("backoff"):
+            if r["finished"] or self._stop.is_set() or r.get("busy") or r.get("backoff") or r.get("memory_limit"):
                 break
         after = coverage()
         self._coverage_alert(before, after)
@@ -623,6 +696,45 @@ class Scanner:
             except Exception:
                 logger.exception("Elliott scanner pass failed; continuing")
             self._stop.wait(self.config.loop_interval_seconds)
+
+
+def process_memory_mb() -> Optional[float]:
+    """Working set (Windows) or max RSS (POSIX) of this process in MB; None if unavailable."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class _PMC(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                    (n, ctypes.c_size_t) for n in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                                   "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                                                   "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+            k32, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(_PMC), wintypes.DWORD)
+            pmc = _PMC()
+            pmc.cb = ctypes.sizeof(_PMC)
+            if not psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+                return None
+            return pmc.WorkingSetSize / 1e6
+        import resource
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0
+    except Exception:
+        return None
+
+
+def batch_metrics(latencies: Sequence[float], elapsed: float, results: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    lat = sorted(latencies)
+
+    def pct(q: float) -> Optional[float]:
+        return None if not lat else round(lat[min(len(lat) - 1, int(q * (len(lat) - 1) + 0.5))], 4)
+    errors = sum(1 for r in results if r.get("state") == "ERROR")
+    return {"symbols": len(results), "elapsed_s": round(elapsed, 3),
+            "symbols_per_s": round(len(results) / elapsed, 3) if elapsed > 0 else None,
+            "p50_s": pct(0.5), "p95_s": pct(0.95), "max_s": round(lat[-1], 4) if lat else None,
+            "errors": errors, "error_rate": round(errors / len(results), 4) if results else 0.0,
+            "memory_mb": (lambda m: None if m is None else round(m, 1))(process_memory_mb())}
 
 
 def coverage() -> Dict[str, Any]:

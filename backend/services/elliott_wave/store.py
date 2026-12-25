@@ -19,7 +19,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 DB_ENV_VAR = "TRADEPILOT_ELLIOTT_DB_PATH"
 SCHEMA_VERSION = 2
@@ -192,26 +192,37 @@ def db_path() -> Path:
     return Path(market_data_store.DATABASE_PATH).parent / "elliott_wave.db"
 
 
-def _assert_isolated(path: Path) -> None:
+_ISOLATION_CHECKED: Dict[str, str] = {}
+
+
+def _assert_isolated(path: Path) -> str:
+    """Refuses the market database; returns the resolved path key. Cached per path (Phase 4 profile)."""
+    raw = str(path)
+    if raw in _ISOLATION_CHECKED:
+        return _ISOLATION_CHECKED[raw]
     from services import market_data_store
 
     market = Path(market_data_store.DATABASE_PATH).resolve()
     name = path.name.lower()
     if path.resolve() == market or name in ("tradepilot.db", "trading.db"):
         raise RuntimeError(f"The Elliott store must use its own database, not {path.name}.")
+    _ISOLATION_CHECKED[raw] = str(path.resolve())
+    return _ISOLATION_CHECKED[raw]
 
 
 @contextmanager
 def connect():
+    """Read-write connection. Writers are serialised in-process by ``_lock`` (and by SQLite across processes)."""
     path = db_path()
-    _assert_isolated(path)
+    key = _assert_isolated(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with _lock:
         conn = sqlite3.connect(str(path), timeout=10)
         conn.row_factory = sqlite3.Row
         try:
-            key = str(path.resolve())
             if key not in _initialised:
+                # WAL (Phase 4): readers never wait for the scanner's write transactions.
+                conn.execute("PRAGMA journal_mode=WAL")
                 conn.executescript(SCHEMA)
                 conn.executescript(AUDIT_SCHEMA)
                 for table, column, ddl in MIGRATIONS:
@@ -233,8 +244,28 @@ def connect():
             conn.close()
 
 
+@contextmanager
+def read():
+    """
+    Read-only connection without the in-process writer lock (Phase 4): API reads run concurrently
+    with scanner writes under WAL. ``query_only`` makes any accidental write fail.
+    """
+    path = db_path()
+    if _assert_isolated(path) not in _initialised:
+        with connect():
+            pass
+    conn = sqlite3.connect(str(path), timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        yield conn
+    finally:
+        conn.close()
+
+
 def reset_cache() -> None:
     _initialised.clear()
+    _ISOLATION_CHECKED.clear()
 
 
 def _j(value: Any) -> str:
@@ -254,7 +285,7 @@ def _row(row: Optional[sqlite3.Row], json_fields: Sequence[str] = ()) -> Optiona
 # ---------------------------------------------------------------- settings
 
 def get_setting(key: str, default: Any = None) -> Any:
-    with connect() as c:
+    with read() as c:
         r = c.execute("SELECT value FROM ew_settings WHERE key=?", (key,)).fetchone()
     return default if r is None else json.loads(r["value"])
 
@@ -358,6 +389,16 @@ def set_instrument_state(symbol: str, state: str, reason: Optional[str] = None) 
                   (state, reason, utc_now(), symbol))
 
 
+def set_instrument_states(updates: Sequence[Tuple[str, str, Optional[str]]]) -> None:
+    """Bulk (symbol, state, reason) in one transaction."""
+    if not updates:
+        return
+    now = utc_now()
+    with connect() as c:
+        c.executemany("UPDATE ew_instruments SET state=?, state_reason=?, updated_at=? WHERE symbol=?",
+                      [(st, reason, now, sym) for sym, st, reason in updates])
+
+
 def set_instrument_flags(symbol: str, excluded: Optional[bool] = None, priority: Optional[int] = None) -> bool:
     with connect() as c:
         cur = c.execute("SELECT 1 FROM ew_instruments WHERE symbol=?", (symbol,)).fetchone()
@@ -385,7 +426,7 @@ def list_instruments(search: Optional[str] = None, category: Optional[str] = Non
     if not include_absent:
         where.append("present=1")
     clause = ("WHERE " + " AND ".join(where)) if where else ""
-    with connect() as c:
+    with read() as c:
         total = c.execute(f"SELECT COUNT(*) FROM ew_instruments {clause}", args).fetchone()[0]
         rows = c.execute(f"SELECT * FROM ew_instruments {clause} ORDER BY priority DESC, symbol LIMIT ? OFFSET ?",
                          args + [int(limit), int(offset)]).fetchall()
@@ -393,7 +434,7 @@ def list_instruments(search: Optional[str] = None, category: Optional[str] = Non
 
 
 def get_instrument(symbol: str) -> Optional[Dict[str, Any]]:
-    with connect() as c:
+    with read() as c:
         r = c.execute("SELECT * FROM ew_instruments WHERE symbol=?", (symbol,)).fetchone()
         events = c.execute("SELECT * FROM ew_instrument_events WHERE symbol=? ORDER BY id DESC LIMIT 50",
                            (symbol,)).fetchall()
@@ -411,9 +452,23 @@ def instrument_events(limit: int = 100) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------- streams
 
 def upsert_stream(stream_key: str, symbol: str, timeframe: str, **fields: Any) -> None:
+    with connect() as c:
+        _upsert_stream(c, stream_key, symbol, timeframe, **fields)
+
+
+def mark_selection_required(symbol: str, streams: Sequence[Tuple[str, str]], reason: str, next_due_at: float) -> None:
+    """Hidden symbol (Phase 4): its streams and instrument state in ONE transaction, no terminal call."""
+    with connect() as c:
+        for key, tf in streams:
+            _upsert_stream(c, key, symbol, tf, state="SELECTION_REQUIRED", reason=reason, next_due_at=next_due_at)
+        c.execute("UPDATE ew_instruments SET state=?, state_reason=?, updated_at=? WHERE symbol=?",
+                  ("SELECTION_REQUIRED", reason, utc_now(), symbol))
+
+
+def _upsert_stream(c, stream_key: str, symbol: str, timeframe: str, **fields: Any) -> None:
     fields = {k: (_j(v) if k in ("quality", "summary") and v is not None else v) for k, v in fields.items()}
     fields["updated_at"] = utc_now()
-    with connect() as c:
+    if True:
         exists = c.execute("SELECT 1 FROM ew_streams WHERE stream_key=?", (stream_key,)).fetchone()
         if exists is None:
             cols = ["stream_key", "symbol", "timeframe"] + list(fields)
@@ -428,7 +483,7 @@ def upsert_stream(stream_key: str, symbol: str, timeframe: str, **fields: Any) -
 
 
 def get_stream(stream_key: str) -> Optional[Dict[str, Any]]:
-    with connect() as c:
+    with read() as c:
         return _row(c.execute("SELECT * FROM ew_streams WHERE stream_key=?", (stream_key,)).fetchone(),
                     ("quality", "summary"))
 
@@ -441,7 +496,7 @@ def list_streams(symbol: Optional[str] = None, timeframe: Optional[str] = None, 
             where.append(f"{col}=?")
             args.append(val)
     clause = ("WHERE " + " AND ".join(where)) if where else ""
-    with connect() as c:
+    with read() as c:
         total = c.execute(f"SELECT COUNT(*) FROM ew_streams {clause}", args).fetchone()[0]
         rows = c.execute(f"SELECT * FROM ew_streams {clause} ORDER BY symbol, timeframe LIMIT ? OFFSET ?",
                          args + [int(limit), int(offset)]).fetchall()
@@ -468,7 +523,7 @@ def save_snapshot(stream_key: str, snapshot: Dict[str, Any]) -> bool:
 
 
 def get_snapshot(snapshot_id: str) -> Optional[Dict[str, Any]]:
-    with connect() as c:
+    with read() as c:
         r = c.execute("SELECT payload FROM ew_snapshots WHERE snapshot_id=?", (snapshot_id,)).fetchone()
     return None if r is None else json.loads(r["payload"])
 
@@ -480,7 +535,7 @@ def latest_snapshot(symbol: str, timeframe: str, as_of: Optional[int] = None) ->
         q += " AND knowledge_time<=? AND source_end<=?"
         args += [as_of, as_of]
     q += " ORDER BY knowledge_time DESC, created_at DESC LIMIT 1"
-    with connect() as c:
+    with read() as c:
         r = c.execute(q, args).fetchone()
     return None if r is None else json.loads(r["payload"])
 

@@ -331,8 +331,14 @@ class ReadOnlyMT5Port:
         offset_known = clock.known
         basis = clock.basis
         rows, server_times, dst = [], [], {"ambiguous": 0, "nonexistent": 0}
-        for row in raw:
-            get = (lambda k: row[k].item() if hasattr(row[k], "item") else row[k])
+        if hasattr(raw, "dtype"):
+            # One C-level conversion for the whole array (Phase 4 profile: per-field .item() calls
+            # dominated an incremental pass).
+            pos = {n: i for i, n in enumerate(names)}
+            records = [(lambda r: (lambda k: r[pos[k]]))(r) for r in raw.tolist()]
+        else:
+            records = [(lambda r: (lambda k: r[k].item() if hasattr(r[k], "item") else r[k]))(r) for r in raw]
+        for get in records:
             server_t = int(get("time"))
             server_times.append(server_t)
             if offset_known:
@@ -426,7 +432,8 @@ def _is_weekend_closure(start: int, end: int, seconds: int) -> bool:
     return True
 
 
-def quality_report(result: RatesResult, now: Optional[float] = None, advanced: Optional[bool] = None) -> Dict[str, Any]:
+def quality_report(result: RatesResult, now: Optional[float] = None, advanced: Optional[bool] = None,
+                   quote_live_seconds: Optional[float] = None) -> Dict[str, Any]:
     """
     Requested vs received history, gaps, integrity counters and freshness (Phase 3). Gaps on closed
     markets are reported, not judged. ``now`` is the host UTC clock; ``advanced`` says whether the
@@ -449,7 +456,7 @@ def quality_report(result: RatesResult, now: Optional[float] = None, advanced: O
     if result.server_now is not None and result.last_server_open is not None:
         # Offset-free lag against the latest tick; quote age only when the offset is known.
         detail = classify_freshness(result.last_server_open, seconds, result.server_now,
-                                    result.broker_clock or BrokerClock(), now, advanced)
+                                    result.broker_clock or BrokerClock(), now, advanced, quote_live_seconds)
         freshness, stale = detail["freshness"], detail["stale"]
     elif result.time_basis != "UTC":
         # Bar times are broker-server clock with an unknown UTC offset (spec E3): comparing them

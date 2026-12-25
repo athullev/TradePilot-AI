@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time as _time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
@@ -427,8 +428,29 @@ def expire_alerts(now: Optional[datetime] = None) -> int:
     return len(rows)
 
 
+_EXPIRY = {"last": 0.0, "lock": threading.Lock()}
+EXPIRY_INTERVAL_SECONDS = 30.0
+
+
+def _maybe_expire() -> None:
+    """Expiry write from the read path at most every 30 s, and never waiting behind another writer."""
+    now = _time.monotonic()
+    if now - _EXPIRY["last"] < EXPIRY_INTERVAL_SECONDS or not _EXPIRY["lock"].acquire(blocking=False):
+        return
+    try:
+        if not store._lock.acquire(blocking=False):
+            return                      # the scanner is writing; its own pass runs expire_alerts()
+        try:
+            expire_alerts()
+            _EXPIRY["last"] = now
+        finally:
+            store._lock.release()
+    finally:
+        _EXPIRY["lock"].release()
+
+
 def audit_trail(alert_id: int) -> List[Dict[str, Any]]:
-    with store.connect() as c:
+    with store.read() as c:
         return [dict(r) for r in c.execute("SELECT from_state, to_state, reason, at FROM ew_alert_audit WHERE alert_id=? "
                                            "ORDER BY id", (alert_id,))]
 
@@ -505,10 +527,13 @@ def feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe
     Default view: active alerts (NEW, READ, ACKNOWLEDGED, due SNOOZED). Baseline, expired, superseded
     and resolved alerts remain queryable with ``state=`` or ``active_only=False``.
     """
-    expire_alerts()
+    _maybe_expire()
     where, args = [], []
     if active_only and not state:
         where.append("state IN ('NEW','READ','ACKNOWLEDGED','SNOOZED')")
+        # Past-lifetime alerts are hidden even before the (throttled) expiry write marks them.
+        where.append("(expires_at IS NULL OR expires_at>? OR state='ACKNOWLEDGED')")
+        args.append(_now_dt().isoformat())
     if priority_max is not None:
         where.append("priority<=?")
         args.append(int(priority_max))
@@ -524,7 +549,7 @@ def feed(category: Optional[str] = None, symbol: Optional[str] = None, timeframe
     where.append("(snoozed_until IS NULL OR snoozed_until<=? OR state!='SNOOZED')")
     args.append(now)
     clause = "WHERE " + " AND ".join(where)
-    with store.connect() as c:
+    with store.read() as c:
         total = c.execute(f"SELECT COUNT(*) FROM ew_alerts {clause}", args).fetchone()[0]
         rows = c.execute(f"SELECT * FROM ew_alerts {clause} ORDER BY id DESC LIMIT ? OFFSET ?",
                          args + [int(limit), int(offset)]).fetchall()
