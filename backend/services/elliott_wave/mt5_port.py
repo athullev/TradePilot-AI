@@ -345,12 +345,18 @@ def quality_report(result: RatesResult, now: Optional[float] = None) -> Dict[str
     bad = sum(1 for b in bars if not (b.low <= min(b.open, b.close) <= max(b.open, b.close) <= b.high))
     last = bars[-1].time if bars else None
     stale = None
-    if now is not None and last is not None and seconds:
+    freshness = "NOT_CHECKED"
+    if result.time_basis != "UTC":
+        # Bar times are broker-server clock with an unknown UTC offset (spec E3): comparing them
+        # with the host UTC clock would be biased by the offset, so staleness is not judged.
+        freshness = "UNKNOWN_OFFSET"
+    elif now is not None and last is not None and seconds:
         stale = (now - (last + seconds)) > 3 * seconds
+        freshness = "STALE" if stale else "FRESH"
     return {"requested": result.requested, "received": result.received, "completed": len(bars),
             "first": bars[0].time if bars else None, "last": last, "gaps": len(gaps), "gap_sample": gaps[:10],
             "weekend_closures": closures,
             "invalid_ohlc": bad, "clean_ratio": (1 - bad / len(bars)) if bars else None,
             "coverage": (len(bars) / result.requested) if result.requested else None,
-            "stale": stale, "time_basis": result.time_basis,
+            "stale": stale, "freshness": freshness, "time_basis": result.time_basis,
             "terminal_limited": result.received < result.requested}

@@ -138,6 +138,7 @@ class Counter:
         self.budget = budget
         self._child_cache: Dict[Tuple, Any] = {}
         self.known_at: Dict[str, int] = {}
+        self._finer_by_id: Dict[str, Pivot] = {}
 
     def _children(self, template: Template, chain: Sequence[Pivot], start: int, observed: int,
                   finer: Optional[Sequence[Pivot]]) -> List[ChildEvidence]:
@@ -180,6 +181,7 @@ class Counter:
                   prior_pivot: Optional[Pivot] = None) -> Dict[str, Any]:
         for p in list(chain_all) + list(finer or ()):
             self.known_at[p.id] = p.known_at_index
+        self._finer_by_id = {p.id: p for p in list(chain_all) + list(finer or ())}
         truncated = len(chain_all) > self.budget.max_pivots
         chain = list(chain_all[-self.budget.max_pivots:])
         last = len(chain) - 1
@@ -286,20 +288,69 @@ class Counter:
                     break
         # Evidence (Fibonacci, channels) computed only from known anchors.
         prices_dec = [ticks_to_decimal(p.price_ticks, tick) for p in piv]
-        context = {}
+        context: Dict[str, Any] = {}
         if start > 0:
             context["PREV"] = ticks_to_decimal(chain[start - 1].price_ticks, tick)
-        hypotheses = ("EXTENDED_5",) if template.id == "C04" else ()
+        hypotheses: Tuple[str, ...] = ("EXTENDED_5",) if template.id == "C04" else ()
+        prior = self._prior_impulse(chain, start) if template.labels[0] == "A" else None
+        if prior is not None:
+            context.update(prior)
+            hypotheses = hypotheses + (fibonacci.AFTER_IMPULSE,)
         fib = fibonacci.projections_for(template.family, template.labels, prices_dec, g.s, tick,
                                         context=context, hypotheses=hypotheses,
                                         knowable_index=[p.known_at_index for p in piv[1:]] + [None] * 5)
         record["fibonacci"] = fib
-        k7 = None
+        k7, k7_known = self._k7_anchors(template, ev)
         channels = channeling.build_channels(template.family, [p.price_ticks for p in piv], [p.index for p in piv],
                                              [p.known_at_index for p in piv], tick, k7)
+        for c in channels:
+            if c["construction"] == "K7":
+                c["available_at_index"] = k7_known
         record["_channels"] = channels
         record["channels"] = [channeling.public(c) for c in channels]
         return record
+
+    def _prior_impulse(self, chain: Sequence[Pivot], start: int) -> Optional[Dict[str, Any]]:
+        """
+        FA/FAz anchors (spec D11): the five swings ending at the correction's origin, used only
+        when they pass this profile's own impulse outer gates. All pivots precede the
+        correction, so no future data is read. Evidence only; never affects eligibility.
+        """
+        base_id = "C01" if "C01" in self.spec.registry else "MB_IMPULSE"
+        base = self.spec.registry.get(base_id)
+        if base is None or start < 5:
+            return None
+        piv = chain[start - 5:start + 1]
+        try:
+            g = Geometry(prices=tuple(p.price_ticks for p in piv), times=tuple(p.index for p in piv),
+                         paths=tuple(self.bars.envelope(a.index, b.index) for a, b in zip(piv, piv[1:])),
+                         n_legs=5, tick=self.bars.tick)
+        except ValueError:
+            return None
+        ev = evaluate(base, g, self.spec.predicates)
+        if ev.rejected or ev.certainty == Certainty.DISPUTED:
+            return None
+        tick = self.bars.tick
+        return {"IMPULSE_START": ticks_to_decimal(piv[0].price_ticks, tick),
+                "IMPULSE_P4": ticks_to_decimal(piv[4].price_ticks, tick),
+                "IMPULSE_END": ticks_to_decimal(piv[5].price_ticks, tick),
+                "impulse_s": g.s, "impulse_pivots": [p.id for p in piv], "impulse_base": base_id}
+
+    def _k7_anchors(self, template: Template, ev: Evaluation):
+        """
+        K7 (p31; spec D5 convention E): line through the first zigzag's origin and B, parallel
+        through its A. Built only for double/triple zigzags whose W child is a verified
+        three-leg zigzag at the finer scale, from already-confirmed finer pivots.
+        """
+        if template.id not in ("C09", "C10") or not ev.children or ev.children[0] is None:
+            return None, None
+        w = ev.children[0]
+        if w.status != ChildStatus.VERIFIED or w.observed_legs != 3 or "ZZ" not in w.kinds or len(w.pivot_ids) < 3:
+            return None, None
+        pts = [self._finer_by_id.get(pid) for pid in w.pivot_ids[:3]]
+        if any(p is None for p in pts):
+            return None, None
+        return (tuple((p.index, p.price_ticks) for p in pts), max(p.known_at_index for p in pts))
 
 
 # ------------------------------------------------------------------ ranking features

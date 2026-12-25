@@ -142,6 +142,32 @@ def derive_events(prev: Optional[Dict[str, Any]], new: Dict[str, Any]) -> List[D
                                        condition=f"Boundary {c['labels'][-1]['label']} confirmed",
                                        title=f"{sym} {tf}: {label} wave {c['labels'][-1]['label']} confirmed",
                                        evidence=[c["id"]]))
+            old = old_ids.get(c["id"], {})
+            # CHANNEL (spec D4): new sustained (two-close) breaks of a prospective channel.
+            seen_breaks = {(cb["channel_id"], e["index"]) for cb in old.get("channel_breaks", []) or []
+                           for e in cb["events"] if e["type"] == "SUSTAINED_BREAK"}
+            for cb in c.get("channel_breaks", []) or []:
+                for e in cb["events"]:
+                    if e["type"] != "SUSTAINED_BREAK" or (cb["channel_id"], e["index"]) in seen_breaks:
+                        continue
+                    if e["index"] != new.get("watermark_index"):
+                        continue  # only breaks confirmed on the latest completed bar (no backlog flood)
+                    events.append(dict(base, category="CHANNEL", severity="info", profile=pname,
+                                       condition_key=_h("CHAN", sym, tf, pname, c["id"], cb["channel_id"], e["index"]),
+                                       condition=f"Sustained {e['side']} break of {cb['construction']} "
+                                                 f"({cb['channel_id']}, p{cb['pages']})",
+                                       title=f"{sym} {tf}: {label} channel {cb['construction']} broken {e['side']}",
+                                       evidence=[c["id"], cb["channel_id"]]))
+            # RESEARCH_SETUP (spec D7): newly qualified third-leg research simulation.
+            rs = c.get("research_setup") or {}
+            old_rs = old.get("research_setup") or {}
+            if rs.get("outcome") == "SIMULATED_QUALIFIED" and old_rs.get("dedupe_key") != rs.get("dedupe_key"):
+                events.append(dict(base, category="RESEARCH_SETUP", severity="info", profile=pname,
+                                   condition_key=_h("SETUP", rs["dedupe_key"]),
+                                   condition=f"Third-leg research setup qualified ({rs.get('branch')})",
+                                   title=f"{sym} {tf}: {label} research setup (simulation only)",
+                                   evidence=[c["id"], rs["dedupe_key"]]))
+            if c["id"] in old_ids:
                 if old["certainty"] != "DISPUTED" and c["certainty"] == "DISPUTED":
                     events.append(dict(base, category="INVALIDATION", severity="warning", profile=pname,
                                        condition_key=_h("DISP", sym, tf, pname, c["id"]),

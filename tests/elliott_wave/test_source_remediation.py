@@ -492,3 +492,19 @@ def test_invariant_no_diagonal_or_triangle_witness_in_role_3_or_2():
             for role in ("2", "3"):
                 k = kinds(path, role, prof)
                 assert not ({"R5"} & k)
+
+
+# ====================================================================== DEF-12 13-wave extension
+
+EXT13 = (100, 110, 105, 115, 110, 122, 116, 140, 132, 150, 143, 165, 155, 180)
+
+
+def test_def12_thirteen_wave_extension_is_motive():
+    # p11 "It is composed of 5, 9, 13 or 17 waves"; spec B3 k = 2 -> 13 leaves
+    assert "I" in kinds(EXT13, "3")
+    assert child("I", EXT13, "3").status == ChildStatus.VERIFIED
+
+
+def test_def12_thirteen_wave_with_overlap_is_not_motive():
+    bad = EXT13[:12] + (108, 180)  # outer wave 4 enters wave-1 territory (p12 "cannot overlap")
+    assert "I" not in kinds(bad, "3")

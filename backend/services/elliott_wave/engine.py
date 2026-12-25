@@ -15,11 +15,13 @@ import time as _time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from . import ENGINE_VERSION, MODE, SOURCE_PDF_SHA256, explain, multi_timeframe, ranking, trajectory
+import functools
+
+from . import ENGINE_VERSION, MODE, SOURCE_PDF_SHA256, channeling, explain, multi_timeframe, ranking, signals, trajectory
 from .counting import BarIndex, Counter, SearchBudget, canonical_hash, profile_specs, rank_candidate, result_status
-from .manifest import manifest_digests
+from .manifest import manifest_digests, verify_rulebook
 from .market_structure import DEFAULT_SCALES, DetectorConfig, ReversalDetector
-from .records import Bar, StreamKey
+from .records import Bar, StreamKey, relative_degree
 
 SCHEMA_VERSION = "ew-snapshot-1.0.0"
 SOURCE_KINDS = ("MT5_LIVE", "MT5_HISTORICAL", "HISTORICAL_FIXTURE", "SYNTHETIC_TEST")
@@ -52,6 +54,54 @@ class EngineConfig:
 
 def _strip(rec: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in rec.items() if not k.startswith("_")}
+
+
+@functools.lru_cache(maxsize=1)
+def _profiles_verified() -> bool:
+    return verify_rulebook() == []
+
+
+def _channel_breaks(rec: Dict[str, Any], bars: BarIndex) -> List[Dict[str, Any]]:
+    """
+    D4 break events (two closes beyond, epsilon) for prospective two-line channels of one
+    candidate, on completed bars strictly after the channel's availability. Evidence only.
+    """
+    out = []
+    for ch in rec.get("_channels", []):
+        avail = ch.get("available_at_index")
+        if ch.get("_far") is None or ch.get("realized") or avail is None:
+            continue
+        rows = [(i, bars.high[i], bars.low[i], bars.close[i]) for i in range(avail + 1, len(bars))]
+        if not rows:
+            continue
+        res = channeling.break_events(ch, rows, 1)
+        out.append({"channel_id": ch["channel_id"], "construction": ch["construction"], "pages": ch["pages"],
+                    "available_at_index": avail, "events": res["events"][-5:], "containment": res["containment"],
+                    "policy": res["policy"]})
+    return out
+
+
+def _higher_context(links: Sequence[Dict[str, Any]]) -> str:
+    states = {l.get("state") for l in links}
+    if not links or states <= {"NOT_AVAILABLE"}:
+        return "NOT_AVAILABLE"
+    for state in ("CONFLICT", "ALIGNED", "PARTIAL"):
+        if state in states:
+            return state
+    return "UNKNOWN"
+
+
+def _research_setup(rec: Dict[str, Any], admitted: Sequence[Bar], tick: float,
+                    quality: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """D7 third-leg research setup (ANALYSIS_ONLY) for a confirmed two-leg prefix."""
+    if rec.get("stage") != 2 or rec.get("family") not in ("IMPULSE", "FAILURE", "DIAGONAL", "ZIGZAG"):
+        return None
+    after = [{"index": b.index, "time": b.time, "close": b.close, "high": b.high, "low": b.low}
+             for b in admitted if b.index > rec["knowledge_index"]]
+    clean = bool(quality) and quality.get("clean_ratio") == 1
+    ctx = signals.SetupContext(stream_clean=clean, profile_verified=_profiles_verified(),
+                               higher_context=_higher_context(rec.get("alignment_links", [])))
+    return signals.evaluate_third_leg(_strip(rec), after, ctx, signals.SetupPolicy(), tick)
 
 
 def _geometry_key(rec: Dict[str, Any]) -> Tuple:
@@ -132,6 +182,9 @@ class AnalysisEngine:
                 for c in r["candidates"]:
                     if c["labels"][-1]["pivot_id"] == last_id and c["lifecycle"] != "INVALIDATED":
                         current_cohort.append(c)
+            scale_order = [cfg.scale for cfg in self.config.scales]
+            for c in all_candidates + [d for r in per_scale for d in r["disputed"]]:
+                c["degree"] = relative_degree(c["scale"], scale_order)
             for c in all_candidates:
                 c_links = []
                 for htf, hsnap in higher_snapshots.items():
@@ -157,6 +210,9 @@ class AnalysisEngine:
             status, reason = result_status({r["scale"]: r["pivot_count"] for r in per_scale}, visible,
                                            search_limited, warm, dom)
             top = visible[: self.config.budget.visible]
+            for c in top:
+                c["channel_breaks"] = _channel_breaks(c, bar_index)
+                c["research_setup"] = _research_setup(c, admitted, spec.tick, quality)
             raw_by_profile[pname] = top
             history = [c for c in all_candidates if c not in current_cohort]
             history = ranking.order(history)[:10]

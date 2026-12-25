@@ -10,7 +10,9 @@ outer price tests and the bound role; deeper internals are OUT_OF_SCOPE.
 - 5 sub-legs: I if a motive geometry is eligible; R5 if a triangle geometry
   is eligible (role-bound). Both -> UNCERTAIN fork.
 - 7 / 11 sub-legs: compressed WXY / WXYXZ (3-1-3[-1-3]) corrective.
-- 9 / 13 sub-legs: motive with one designated extension (5+4k), k = 1, 2.
+- 9 / 13 / 17 sub-legs: motive with one designated extension (5+4k), k = 1, 2, 3
+  (p11 "composed of 5, 9, 13 or 17 waves"); k >= 2 groups the extended slot
+  recursively within the same finer-scale swings.
 - Anything else, or nothing eligible: PENDING (unresolved), never a guess.
 - A required kind contradicted by the only eligible kinds: FAIL.
 - A required kind supported only by a witness that is rejected solely by a known
@@ -145,7 +147,7 @@ def witnessed_kinds_detailed(prices: Sequence[int], times: Sequence[int], paths:
         if ok:
             kinds.add("R")
             notes.append(f"compressed {'WXY' if n == 7 else 'WXYXZ'} with corrective components")
-    elif n in (9, 13):
+    elif n in (9, 13, 17):
         k = (n - 5) // 4
         for slot in (1, 3, 5):
             outer = _compress_extension(prices, times, paths, slot, k)
@@ -156,10 +158,15 @@ def witnessed_kinds_detailed(prices: Sequence[int], times: Sequence[int], paths:
                           role=role)
             ig = Geometry(prices=tuple(inner[0]), times=tuple(inner[1]), paths=tuple(inner[2]),
                           n_legs=len(inner[0]) - 1, tick=tick, role=str(slot))
-            if ig.n_legs != 5:
-                continue  # k=2 needs a nested proof beyond depth 1
-            if any(_eligible(registry[t], og, predicates) for t in motive_ids()) and \
-                    any(_eligible(registry[t], ig, predicates) for t in witness["I"]):
+            if ig.n_legs == 5:
+                inner_ok = any(_eligible(registry[t], ig, predicates) for t in witness["I"])
+            else:
+                # k >= 2: the extended slot is itself an extended five (p11-12: 5, 9, 13 or 17 waves);
+                # same finer-scale swings, grouped recursively.
+                inner_kinds, _ = witnessed_kinds(inner[0], inner[1], inner[2], str(slot), registry, predicates,
+                                                 witness, tick)
+                inner_ok = "I" in inner_kinds
+            if any(_eligible(registry[t], og, predicates) for t in motive_ids()) and inner_ok:
                 kinds.add("I")
                 notes.append(f"extended motive ({n} leaves, slot {slot})")
                 break
@@ -171,14 +178,15 @@ def witnessed_kinds_detailed(prices: Sequence[int], times: Sequence[int], paths:
 
 
 def _compress_extension(prices, times, paths, slot: int, k: int):
-    """Collapse one designated motive slot of 5+4k leaves back to 5 outer legs."""
-    if k != 1:
+    """Collapse one designated motive slot of 4k+1 leaves (5+4k in all) back to 5 outer legs."""
+    if k < 1:
         return None
+    span = 4 * k + 1
     start = {1: 0, 3: 2, 5: 4}[slot]
-    inner_idx = list(range(start, start + 6))
+    inner_idx = list(range(start, start + span + 1))
     if inner_idx[-1] >= len(prices):
         return None
-    outer_idx = list(range(0, start + 1)) + list(range(start + 5, len(prices)))
+    outer_idx = list(range(0, start + 1)) + list(range(start + span, len(prices)))
     if len(outer_idx) != 6:
         return None
     o_prices = [prices[i] for i in outer_idx]
@@ -189,7 +197,7 @@ def _compress_extension(prices, times, paths, slot: int, k: int):
         highs = [paths[j][1] for j in range(a, b)]
         o_paths.append((min(lows), max(highs)))
     inner = ([prices[i] for i in inner_idx], [times[i] for i in inner_idx],
-             [paths[j] for j in range(start, start + 5)])
+             [paths[j] for j in range(start, start + span)])
     # Alternation sanity of the collapsed outer path.
     for i in range(1, 6):
         if (o_prices[i] - o_prices[i - 1]) * (o_prices[1] - o_prices[0]) * (-1) ** (i - 1) <= 0:

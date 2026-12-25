@@ -51,8 +51,8 @@ TRANSITIONS = {
     "MARKET_CLOSED": "Quote older than three bars of the fastest scanned timeframe.",
     "UNAVAILABLE": "No longer returned by the terminal, or not found.",
     "ERROR": "Unexpected failure isolated to this symbol.",
-    "AMBIGUOUS": "Reserved for explicit mappings with more than one candidate (no silent merge).",
-    "UNMAPPED": "Reserved for explicit mappings without a candidate.",
+    "AMBIGUOUS": "Requested name matches more than one discovered broker symbol; never silently merged (spec E2).",
+    "UNMAPPED": "Requested name matches no discovered broker symbol exactly; similar names are suggestions only.",
 }
 SCAN_ORDER = multi_timeframe.ORDER  # slow to fast
 
@@ -114,6 +114,26 @@ def alias_groups(symbols: Sequence[str]) -> Dict[str, List[str]]:
         root = re.sub(r"(MICRO|MINI|CASH|SPOT|PRO|ECN|RAW|M|C|I)$", "", root) or root
         groups[root].append(s)
     return {k: sorted(v) for k, v in groups.items() if len(v) > 1}
+
+
+def _alias_root(symbol: str) -> str:
+    root = re.sub(r"[^A-Z0-9]", "", symbol.upper())
+    return re.sub(r"(MICRO|MINI|CASH|SPOT|PRO|ECN|RAW|M|C|I)$", "", root) or root
+
+
+def resolve_symbol(requested: str, discovered: Sequence[str]) -> Dict[str, Any]:
+    """
+    Spec E2 symbol identity: an exact broker name maps; otherwise report UNMAPPED (no or one
+    similar name, offered only as a suggestion) or AMBIGUOUS (several similar names). A
+    similar name is never substituted for the requested one.
+    """
+    if requested in discovered:
+        return {"state": "MAPPED", "symbol": requested, "candidates": [requested]}
+    root = _alias_root(requested)
+    similar = sorted(s for s in discovered if _alias_root(s) == root)
+    if len(similar) > 1:
+        return {"state": "AMBIGUOUS", "symbol": None, "candidates": similar}
+    return {"state": "UNMAPPED", "symbol": None, "candidates": similar}
 
 
 def stream_key(cfg: ScannerConfig, symbol: str, timeframe: str) -> str:
@@ -190,7 +210,13 @@ class Scanner:
     def scan_symbol(self, symbol: str) -> Dict[str, Any]:
         row = store.get_instrument(symbol)
         if row is None:
-            return {"symbol": symbol, "state": "UNAVAILABLE", "reason": "Not discovered."}
+            names = [r["symbol"] for r in store.list_instruments(limit=100_000)["items"]]
+            if not names:
+                return {"symbol": symbol, "state": "UNAVAILABLE", "reason": "Not discovered."}
+            res = resolve_symbol(symbol, names)
+            hint = f" Similar broker symbols: {res['candidates']}." if res["candidates"] else ""
+            return {"symbol": symbol, "state": res["state"], "candidates": res["candidates"],
+                    "reason": TRANSITIONS[res["state"]] + hint}
         meta = row["metadata"]
         if row["state"] == "EXCLUDED" or not row["present"]:
             return {"symbol": symbol, "state": row["state"], "reason": row["state_reason"]}

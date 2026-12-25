@@ -41,6 +41,10 @@ class RatioEntry:
 
 IMPULSE_FAMILIES = ("IMPULSE", "FAILURE", "DIAGONAL")
 ABC_FAMILIES = ("ZIGZAG", "FLAT", "EXPANDED_FLAT", "RUNNING_FLAT")
+TRIANGLE_FAMILIES = ("TRIANGLE_CONTRACTING", "TRIANGLE_EXPANDING", "TRIANGLE_RUNNING")
+# FA/FAz need a preceding five that passes the impulse outer gates (hypothesis tag set by the
+# caller from already-known pivots only; spec D11).
+AFTER_IMPULSE = "AFTER_IMPULSE"
 
 REGISTER: Tuple[RatioEntry, ...] = (
     RatioEntry("F00", "31-32", "G", ("ref_start", "ref_end"), "next", "context",
@@ -65,9 +69,11 @@ REGISTER: Tuple[RatioEntry, ...] = (
     RatioEntry("F05e", "33", "Q", ("P0", "P3"), "P4", "s", ("1.618",), "5", IMPULSE_FAMILIES,
                "Same net ambiguity as F05c.", requires=("EXTENDED_5",)),
     RatioEntry("FA", "33", "G", ("IMPULSE_START", "IMPULSE_END"), "IMPULSE_END", "-impulse", ("0.382",), "A",
-               ("NEXT_AFTER_IMPULSE",), "Whole previous impulse 0-5; triangle/B/4 context."),
+               ABC_FAMILIES + TRIANGLE_FAMILIES,
+               "Whole previous impulse 0-5; source context: A of a triangle, B or 4 (role not asserted).",
+               requires=(AFTER_IMPULSE,)),
     RatioEntry("FAz", "33", "G", ("IMPULSE_P4", "IMPULSE_END"), "IMPULSE_END", "-impulse", ("0.618",), "A",
-               ("NEXT_AFTER_IMPULSE",), "Previous fifth alone (zigzag A)."),
+               ("ZIGZAG",), "Previous fifth alone (zigzag A).", requires=(AFTER_IMPULSE,)),
     RatioEntry("FB", "32-33", "G", ("P0", "P1"), "P1", "-s", ("0.382", "0.5", "0.618"), "B", ABC_FAMILIES,
                "Generic retracements; structural cap lives in B gates."),
     RatioEntry("FBf", "33", "G", ("P0", "P1"), "P1", "-s", ("1",), "B", ("FLAT",), "Approximately equal."),
@@ -81,13 +87,20 @@ REGISTER: Tuple[RatioEntry, ...] = (
                "Compare to C; independent LE<=LC gate."),
     RatioEntry("FX", "34", "Q", ("P0", "P1"), "P1", "-s", ("0.382", "0.618"), "X", ("COMBINATION",),
                "Minimum 38.2% language; preceding ABC = the W component."),
+    RatioEntry("FX", "34", "Q", ("P0", "P1"), "P1", "-s", ("0.382", "0.618"), "X1", ("COMBINATION",),
+               "FX for the first connector of a triple: preceding ABC = W."),
+    RatioEntry("FX", "34", "Q", ("P2", "P3"), "P3", "-s", ("0.382", "0.618"), "X2", ("COMBINATION",),
+               "FX for the second connector of a triple: preceding ABC = Y."),
     RatioEntry("FDZ", "16-17,31,34", "G", ("-", "-"), "-", "local", (), "-", (), "No numeric Y/W multiple.",
                reusable=False),
     RatioEntry("FEX", "42-43", "X", ("-", "-"), "-", "up", ("0.25", "1.62", "2.62"), "-", (),
                "Dow chart labels; excluded from reusable targets.", reusable=False),
 )
 
-REGISTER_BY_ID = {e.id: e for e in REGISTER}
+REGISTER_BY_ID: Dict[str, RatioEntry] = {}
+for _entry in REGISTER:  # first entry per row id (FX: the X form; X1/X2 forms are extra slots of row FX)
+    REGISTER_BY_ID.setdefault(_entry.id, _entry)
+del _entry
 
 
 @dataclass(frozen=True)
@@ -177,8 +190,10 @@ def projections_for(family: str, labels: Sequence[str], prices: Sequence[Decimal
         for printed in entry.ratios:
             r = Decimal(printed)
             target = project(origin, direction, r, ref_length)
+            eid = f"{entry.id}:{printed}" if entry.target_leg not in ("X1", "X2") else \
+                f"{entry.id}[{entry.target_leg}]:{printed}"
             record = {
-                "evidence_id": f"{entry.id}:{printed}", "row": entry.id, "pages": entry.pages,
+                "evidence_id": eid, "row": entry.id, "pages": entry.pages,
                 "class": entry.evidence_class, "ratio": printed, "ratio_family": _FAMILY.get(printed, printed),
                 "reference": list(entry.ref), "origin": entry.origin, "direction": direction,
                 "target_leg": entry.target_leg, "target_pivot": target_pivot,

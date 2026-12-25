@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 class EvidenceClass(str, Enum):
@@ -83,6 +83,19 @@ class Profile(str, Enum):
 
 
 PROFILE_VERSION = "1.1.0-proposed"
+
+# p8 nine-degree table, largest first. The engine assigns degree only relative to its own
+# scales (spec A2, C6); an absolute degree name is never inferred from price or calendar time.
+DEGREE_NAMES = ("Grand Supercycle", "Supercycle", "Cycle", "Primary", "Intermediate", "Minor", "Minute",
+                "Minuette", "Sub minuette")
+
+
+def relative_degree(scale: str, scales_fine_to_coarse: Sequence[str]) -> Dict[str, Any]:
+    """Relative degree record: ordinal 0 = finest analysed scale."""
+    ordinal = list(scales_fine_to_coarse).index(scale) if scale in scales_fine_to_coarse else None
+    return {"scale": scale, "relative_ordinal": ordinal, "scale_count": len(scales_fine_to_coarse),
+            "absolute_degree": None, "degree_table": "p8 (names only; not assigned)",
+            "note": "Relative degree by analysed scale; absolute Elliott degree is not inferred (spec A2, C6)."}
 
 
 @dataclass(frozen=True)
