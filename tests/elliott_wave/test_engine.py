@@ -195,6 +195,22 @@ def test_matrix_marks_missing_frames_unavailable(snap):
     assert next(r for r in rows if r["timeframe"] == "H1")["state"] != "NOT_AVAILABLE"
 
 
+def test_matrix_does_not_judge_staleness_on_broker_clock(snap):
+    """Spec E3 / DEF-MTF-FRESH: bar times on the broker-server clock (unknown UTC offset) must not
+    be compared with the host UTC clock, so staleness is UNKNOWN (None), never fresh or stale."""
+    hour = 3600
+    for basis in ("BROKER_SERVER_CLOCK", "UNKNOWN", None):
+        s = dict(snap, time_basis=basis)
+        for now in (snap["source_end"], snap["source_end"] + 100 * hour):
+            row = next(r for r in multi_timeframe.matrix({"H1": s}, "CLASSIC_PROFILE", now=now) if r["timeframe"] == "H1")
+            assert row["stale"] is None and row["freshness"] == "UNKNOWN_OFFSET"
+    utc = dict(snap, time_basis="UTC")
+    fresh = next(r for r in multi_timeframe.matrix({"H1": utc}, "CLASSIC_PROFILE", now=snap["source_end"]) if r["timeframe"] == "H1")
+    old = next(r for r in multi_timeframe.matrix({"H1": utc}, "CLASSIC_PROFILE", now=snap["source_end"] + 100 * hour) if r["timeframe"] == "H1")
+    assert (fresh["stale"], fresh["freshness"]) == (False, "FRESH")
+    assert (old["stale"], old["freshness"]) == (True, "STALE")
+
+
 # ---------------------------------------------------------------- dependency rule
 
 PURE = ["records", "numeric", "market_structure", "counting", "fibonacci", "channeling", "ranking",

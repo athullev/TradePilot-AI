@@ -167,6 +167,28 @@ def scanner_coverage() -> Dict[str, Any]:
     return scanner.coverage()
 
 
+class QuarantineRelease(BaseModel):
+    stream_key: str = Field(min_length=3, max_length=200)
+    reason: str = Field(min_length=10, max_length=500)
+
+
+@router.get("/scanner/quarantine")
+def quarantine_list() -> Dict[str, Any]:
+    items = store.list_streams(state="QUARANTINED", limit=1000)["items"]
+    return {"items": [{"stream_key": s["stream_key"], "symbol": s["symbol"], "timeframe": s["timeframe"],
+                       "reason": s["reason"], "updated_at": s.get("updated_at")} for s in items],
+            "log": store.get_setting("quarantine_log", []) or []}
+
+
+@router.post("/scanner/quarantine/release", dependencies=WRITE)
+def quarantine_release(body: QuarantineRelease) -> Dict[str, Any]:
+    """Operator release (spec C5): the next pass re-analyses as a new revision; old snapshots stay."""
+    try:
+        return scanner.release_quarantine(body.stream_key, body.reason)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error))
+
+
 @router.get("/scanner/status")
 def scanner_status() -> Dict[str, Any]:
     sc = scanner.get_scanner()

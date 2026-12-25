@@ -113,8 +113,14 @@ def matrix(snapshots_by_tf: Mapping[str, Optional[Dict[str, Any]]], profile: str
         primary = prof.get("primary")
         last_bar = snap.get("source_end")
         stale = None
-        if now is not None and last_bar is not None:
+        freshness = "NOT_CHECKED"
+        if snap.get("time_basis") != "UTC":
+            # Spec E3: broker-server bar times have an unknown UTC offset; comparing them with
+            # the host UTC clock would be biased, so staleness is not judged (UNKNOWN).
+            freshness = "UNKNOWN_OFFSET"
+        elif now is not None and last_bar is not None:
             stale = (now - last_bar) > 3 * TIMEFRAMES[tf]
+            freshness = "STALE" if stale else "FRESH"
         rows.append({
             "timeframe": tf, "state": prof.get("status", "UNKNOWN"), "snapshot_id": snap.get("snapshot_id"),
             "count": None if primary is None else primary["template"], "name": None if primary is None else primary["name"],
@@ -122,7 +128,7 @@ def matrix(snapshots_by_tf: Mapping[str, Optional[Dict[str, Any]]], profile: str
             "direction": None if primary is None else primary["direction_first_leg"],
             "stage": None if primary is None else f"{primary['stage']}/{primary['expected_legs']}",
             "alternates": len(prof.get("alternates", [])), "last_completed_bar": last_bar,
-            "knowledge_time": snap.get("knowledge_time"), "stale": stale, "coverage": snap.get("quality", {}).get("coverage"),
+            "knowledge_time": snap.get("knowledge_time"), "stale": stale, "freshness": freshness, "coverage": snap.get("quality", {}).get("coverage"),
             "links": prof.get("alignment_links", []),
         })
     return rows

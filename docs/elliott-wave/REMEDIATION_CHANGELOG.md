@@ -60,3 +60,23 @@
 - Analysis-only mode, MT5 permissions, order paths: untouched.
 - Production database `tradepilot.db`: hash unchanged (`dc650af8…378f`, 1,613,824 bytes).
 - Master (`08b0754`) and the locked worktree: untouched.
+
+## Validation phase (2026-12-25): defects found and fixed
+
+All fixes stay inside Elliott scope. Each fix has a regression test that failed first or exercises the new path. Full suites after the fixes: Elliott 568/568, repository 1488/1488, frontend 43/43.
+
+| ID | Severity | Defect | Fix | Source | Files | Regression tests |
+|---|---|---|---|---|---|---|
+| DEF-V1 | P2 | The scanner silently accepted revised historical bars: incremental reuse overwrote confirmed history. Contradictory duplicate timestamps were not rejected. | `ReadOnlyMT5Port.rates` rejects contradictory duplicates (`CONTRADICTORY_DUPLICATE`, no bars) and collapses identical repeats (`duplicates_collapsed`). The scanner compares the new window with the previous snapshot's bars. Any change sets the stream to `QUARANTINED` (skipped, DATA_HEALTH alert naming the earliest affected bar). Release requires an explicit reason of at least 10 characters (`release_quarantine`, `GET /scanner/quarantine`, `POST /scanner/quarantine/release` with WRITE protection) and is logged. Old snapshots stay readable. | spec C5 / F-T06 | `mt5_port.py`, `scanner.py`, `api_elliott_wave.py` | `test_data_revisions.py` (6) |
+| DEF-V2 | P2 | Alert categories missing: channel wick excursion, channel re-entry, and research-setup rejection/cancellation/expiry. | CHANNEL alerts for all three channel events, on the latest bar only and deduplicated per (channel, type, index). The sustained-break condition key is unchanged. Tracked-setup end alerts (WATCH or SIMULATED_QUALIFIED → REJECT, CANCELLED or EXPIRED), labelled "simulation only". Untracked setups never alert. | master prompt alert list 11, 13, 15, 16; spec D4/D7 | `alerts.py` | `test_alert_catalogue.py` (4) |
+| DEF-V3 | P2 | The MTF matrix judged staleness by comparing broker-server bar times with the host UTC clock, contradicting spec E3. It displayed "fresh"/"stale" with an unknown offset. Found in browser QA on real EURUSD. | The matrix row reports `stale=None`, `freshness="UNKNOWN_OFFSET"` unless the snapshot's `time_basis` is `UTC`. The UI then shows "unknown". | spec E3 | `multi_timeframe.py` | `test_engine.py::test_matrix_does_not_judge_staleness_on_broker_clock` |
+
+Additional coverage, with no behaviour change: `test_structure_catalogue.py` (157: positive and negative tests per template, both orientations) and `test_measurement_oracle.py` (76: independent Fibonacci and channel oracles).
+
+### Open findings (not fixed: need a decision or work outside Elliott scope)
+
+| ID | Severity | Finding |
+|---|---|---|
+| OPEN-V1 | P1 (availability) | History requests for symbols outside Market Watch can stall a terminal shared with the trading app. The user's `/health` stopped answering for 8–15 s during harness runs. Needs port-level timeouts and throttling or a dedicated terminal before universe-scale scanning. |
+| OPEN-V2 | P2 | First-scan alert volume: about 14.6 alerts per stream (757 on 52 streams). Baseline suppression needs a policy decision. |
+| OPEN-V3 | P3 | Alert category 10 (channel approach) has no source threshold and is not implemented. Categories 23–25 are aggregate or state-only. |

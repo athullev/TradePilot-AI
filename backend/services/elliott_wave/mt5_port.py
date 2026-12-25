@@ -154,6 +154,7 @@ class RatesResult:
     received: int
     time_basis: str
     error: Optional[Dict[str, Any]] = None
+    duplicates_collapsed: int = 0   # identical repeated rows collapsed by timestamp (F-T06)
 
 
 class ReadOnlyMT5Port:
@@ -277,9 +278,21 @@ class ReadOnlyMT5Port:
                          int(get("tick_volume")), int(get("spread")) if "spread" in names else None,
                          int(get("real_volume")) if "real_volume" in names and get("real_volume") else None))
         rows.sort(key=lambda r: r[0])
-        dedup = {}
+        # F-T06: "Reject contradictory duplicates. Collapse identical repeats by key only within
+        # the same revision." Rows sharing a timestamp must agree on OHLC.
+        dedup: Dict[int, tuple] = {}
+        conflicts = []
         for r in rows:
-            dedup[r[0]] = r
+            prev = dedup.get(r[0])
+            if prev is not None and prev[1:5] != r[1:5]:
+                conflicts.append(r[0])
+            dedup.setdefault(r[0], r)
+        if conflicts:
+            return RatesResult(symbol, timeframe, [], None, count, len(rows), basis,
+                               {"class": "CONTRADICTORY_DUPLICATE", "transient": False,
+                                "message": f"{len(set(conflicts))} timestamp(s) carry conflicting OHLC rows; "
+                                           f"earliest {min(conflicts)}."})
+        collapsed = len(rows) - len(dedup)
         rows = [dedup[t] for t in sorted(dedup)]
         bars = [Bar(index=i, time=r[0], open=r[1], high=r[2], low=r[3], close=r[4], tick_volume=r[5],
                     spread_points=r[6], real_volume=r[7],
@@ -301,7 +314,8 @@ class ReadOnlyMT5Port:
                                  tick_volume=b.tick_volume, spread_points=b.spread_points,
                                  real_volume=b.real_volume, available_at=nxt, final=nxt is not None))
             bars = [b for b in fixed if b.final]
-        return RatesResult(symbol, timeframe, bars, forming, count, len(rows), basis)
+        return RatesResult(symbol, timeframe, bars, forming, count, len(rows), basis,
+                           duplicates_collapsed=collapsed)
 
 
 def package_version() -> Dict[str, Any]:

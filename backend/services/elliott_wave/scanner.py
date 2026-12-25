@@ -26,6 +26,7 @@ import time as _time
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import alerts, multi_timeframe, store
@@ -37,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 STATES = ("DISCOVERED", "ELIGIBLE", "WAITING_FOR_HISTORY", "ANALYSING", "ANALYSED", "INSUFFICIENT_HISTORY",
           "NO_LIVE_QUOTE", "MARKET_CLOSED", "SELECTION_REQUIRED", "UNMAPPED", "AMBIGUOUS", "UNAVAILABLE", "ERROR",
-          "EXCLUDED")
+          "EXCLUDED", "QUARANTINED")
 TRANSITIONS = {
     "DISCOVERED": "Returned by symbols_get(); not yet checked.",
     "ELIGIBLE": "Passed include/exclude and metadata checks; queued.",
@@ -53,7 +54,44 @@ TRANSITIONS = {
     "ERROR": "Unexpected failure isolated to this symbol.",
     "AMBIGUOUS": "Requested name matches more than one discovered broker symbol; never silently merged (spec E2).",
     "UNMAPPED": "Requested name matches no discovered broker symbol exactly; similar names are suggestions only.",
+    "QUARANTINED": "Historical bars changed or conflicted; analysis held until an operator releases it (spec C5).",
 }
+QUARANTINE_RELEASE = "quarantine_release:"
+
+
+def history_revisions(previous_bars: Sequence[Dict[str, Any]], bars: Sequence[Any]) -> List[int]:
+    """
+    Times of previously analysed completed bars whose OHLC changed or that disappeared inside
+    the refetched window (spec C5: "Changes to historical bars enter quarantine").
+    """
+    if not previous_bars or not bars:
+        return []
+    now = {b.time: (b.open, b.high, b.low, b.close) for b in bars}
+    first, last = bars[0].time, bars[-1].time
+    changed = []
+    for p in previous_bars:
+        t = p["t"]
+        if t < first or t > last:
+            continue
+        if now.get(t) != (p["o"], p["h"], p["l"], p["c"]):
+            changed.append(t)
+    return changed
+
+
+def release_quarantine(stream_key: str, reason: str) -> Dict[str, Any]:
+    """Operator release of a quarantined stream: the next pass re-analyses as a new revision."""
+    if not reason or len(reason.strip()) < 10:
+        raise ValueError("A release needs an explicit reason (at least 10 characters).")
+    s = store.get_stream(stream_key)
+    if s is None or s["state"] != "QUARANTINED":
+        raise ValueError("Stream is not quarantined.")
+    record = {"at": store.utc_now(), "reason": reason.strip(), "quarantine_reason": s.get("reason")}
+    store.set_setting(QUARANTINE_RELEASE + stream_key, record)
+    log = store.get_setting("quarantine_log", []) or []
+    store.set_setting("quarantine_log", (log + [dict(record, stream_key=stream_key)])[-500:])
+    store.upsert_stream(stream_key, s["symbol"], s["timeframe"], state="ELIGIBLE",
+                        reason="Released from quarantine: " + reason.strip(), next_due_at=0)
+    return record
 SCAN_ORDER = multi_timeframe.ORDER  # slow to fast
 
 
@@ -245,8 +283,15 @@ class Scanner:
             key = stream_key(cfg, symbol, tf)
             prev_stream = store.get_stream(key) or {}
             result = self.port.rates(symbol, tf, cfg.history_bars)
+            if prev_stream.get("state") == "QUARANTINED":
+                per_tf[tf] = "QUARANTINED"   # held until an operator releases it
+                continue
             if result.error is not None and not result.bars:
                 err = result.error
+                if err.get("class") == "CONTRADICTORY_DUPLICATE":
+                    self._quarantine(key, symbol, tf, f"Contradictory duplicate rows: {err.get('message')}")
+                    per_tf[tf] = "QUARANTINED"
+                    continue
                 if not meta.get("visible") and not self.port.allow_symbol_select:
                     state, reason = "SELECTION_REQUIRED", TRANSITIONS["SELECTION_REQUIRED"]
                     selection_needed = True
@@ -271,6 +316,18 @@ class Scanner:
                                     next_due_at=self._next_due(tf, q["last"]))
                 per_tf[tf] = "INSUFFICIENT_HISTORY"
                 continue
+            released = store.get_setting(QUARANTINE_RELEASE + key)
+            if released:
+                store.set_setting(QUARANTINE_RELEASE + key, None)   # one release authorises one revision
+            elif prev_stream.get("latest_snapshot_id"):
+                prior = store.get_snapshot(prev_stream["latest_snapshot_id"])
+                changed = history_revisions(((prior or {}).get("chart") or {}).get("bars") or [], result.bars)
+                if changed:
+                    when = datetime.fromtimestamp(min(changed), timezone.utc).isoformat()
+                    self._quarantine(key, symbol, tf, f"{len(changed)} previously analysed bar(s) changed; "
+                                                      f"earliest affected {when} ({result.time_basis}).")
+                    per_tf[tf] = "QUARANTINED"
+                    continue
             if prev_stream.get("last_bar") == q["last"] and prev_stream.get("latest_snapshot_id") \
                     and prev_stream.get("state") == "ANALYSED":
                 # Incremental: no newly completed bar -> keep the published snapshot.
@@ -313,6 +370,9 @@ class Scanner:
                 prefs = alerts.effective_prefs({"symbol": symbol, "timeframe": tf})
                 alerts.emit_all(alerts.zone_approach_events(snap, quote, prefs["zone_approach_fraction"]))
             return {"symbol": symbol, "state": "ANALYSED", "reason": None, "timeframes": per_tf}
+        if per_tf and all(v == "QUARANTINED" for v in per_tf.values()):
+            return {"symbol": symbol, "state": "QUARANTINED", "reason": TRANSITIONS["QUARANTINED"],
+                    "timeframes": per_tf}
         if selection_needed:
             return {"symbol": symbol, "state": "SELECTION_REQUIRED", "reason": TRANSITIONS["SELECTION_REQUIRED"],
                     "timeframes": per_tf}
@@ -324,6 +384,12 @@ class Scanner:
                     "timeframes": per_tf}
         return {"symbol": symbol, "state": "WAITING_FOR_HISTORY", "reason": TRANSITIONS["WAITING_FOR_HISTORY"],
                 "timeframes": per_tf}
+
+    def _quarantine(self, key: str, symbol: str, tf: str, reason: str) -> None:
+        store.upsert_stream(key, symbol, tf, state="QUARANTINED", reason=reason, next_due_at=self.clock() + 3600)
+        alerts.emit(alerts.data_event("DATA_HEALTH", "warning", reason,
+                                      f"Elliott scanner: {symbol} {tf} history quarantined", symbol=symbol,
+                                      timeframe=tf, key_parts=("QUARANTINE", key, reason[:80])))
 
     def _next_due(self, tf: str, last_bar: Optional[int]) -> Optional[float]:
         if last_bar is None:

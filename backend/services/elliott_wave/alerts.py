@@ -29,6 +29,9 @@ DEFAULT_PREFS = {"enabled": True, "min_severity": "info", "preview_enabled": Tru
                  "escalate_after_repeats": 3, "quiet_hours_utc": None, "categories": list(CATEGORIES),
                  "zone_approach_fraction": 0.5}
 MAX_ATTEMPTS = 5
+CHANNEL_EVENT_TEXT = {"WICK_EXCURSION": ("wick excursion", "Wick excursion"),
+                      "SUSTAINED_BREAK": ("broken", "Sustained break"), "RE_ENTRY": ("re-entry", "Re-entry after break")}
+SETUP_END_TEXT = {"REJECT": "rejected", "CANCELLED": "cancelled", "EXPIRED": "expired"}
 
 
 def _h(*parts: Any) -> str:
@@ -144,19 +147,24 @@ def derive_events(prev: Optional[Dict[str, Any]], new: Dict[str, Any]) -> List[D
                                        evidence=[c["id"]]))
             old = old_ids.get(c["id"], {})
             # CHANNEL (spec D4): new sustained (two-close) breaks of a prospective channel.
-            seen_breaks = {(cb["channel_id"], e["index"]) for cb in old.get("channel_breaks", []) or []
-                           for e in cb["events"] if e["type"] == "SUSTAINED_BREAK"}
+            # CHANNEL (spec D4): wick excursion, sustained (two-close) break and re-entry of a
+            # prospective channel, each only when it occurs on the latest completed bar.
+            seen_breaks = {(cb["channel_id"], e["type"], e["index"]) for cb in old.get("channel_breaks", []) or []
+                           for e in cb["events"]}
             for cb in c.get("channel_breaks", []) or []:
                 for e in cb["events"]:
-                    if e["type"] != "SUSTAINED_BREAK" or (cb["channel_id"], e["index"]) in seen_breaks:
+                    if e["type"] not in CHANNEL_EVENT_TEXT or (cb["channel_id"], e["type"], e["index"]) in seen_breaks:
                         continue
                     if e["index"] != new.get("watermark_index"):
-                        continue  # only breaks confirmed on the latest completed bar (no backlog flood)
+                        continue  # only events on the latest completed bar (no backlog flood)
+                    what, phrase = CHANNEL_EVENT_TEXT[e["type"]]
+                    key = ("CHAN", sym, tf, pname, c["id"], cb["channel_id"], e["index"]) if e["type"] == \
+                        "SUSTAINED_BREAK" else ("CHAN", e["type"], sym, tf, pname, c["id"], cb["channel_id"], e["index"])
                     events.append(dict(base, category="CHANNEL", severity="info", profile=pname,
-                                       condition_key=_h("CHAN", sym, tf, pname, c["id"], cb["channel_id"], e["index"]),
-                                       condition=f"Sustained {e['side']} break of {cb['construction']} "
+                                       condition_key=_h(*key),
+                                       condition=f"{phrase} {e['side']} {cb['construction']} "
                                                  f"({cb['channel_id']}, p{cb['pages']})",
-                                       title=f"{sym} {tf}: {label} channel {cb['construction']} broken {e['side']}",
+                                       title=f"{sym} {tf}: {label} channel {cb['construction']} {what} {e['side']}",
                                        evidence=[c["id"], cb["channel_id"]]))
             # RESEARCH_SETUP (spec D7): newly qualified third-leg research simulation.
             rs = c.get("research_setup") or {}
@@ -166,6 +174,15 @@ def derive_events(prev: Optional[Dict[str, Any]], new: Dict[str, Any]) -> List[D
                                    condition_key=_h("SETUP", rs["dedupe_key"]),
                                    condition=f"Third-leg research setup qualified ({rs.get('branch')})",
                                    title=f"{sym} {tf}: {label} research setup (simulation only)",
+                                   evidence=[c["id"], rs["dedupe_key"]]))
+            # A tracked setup (previously WATCH or qualified) that is rejected, cancelled or expires.
+            if old_rs.get("outcome") in ("WATCH", "SIMULATED_QUALIFIED") and \
+                    rs.get("outcome") in SETUP_END_TEXT and old_rs.get("dedupe_key") != rs.get("dedupe_key"):
+                events.append(dict(base, category="RESEARCH_SETUP", severity="info", profile=pname,
+                                   condition_key=_h("SETUPEND", rs["dedupe_key"]),
+                                   condition=f"Research setup {SETUP_END_TEXT[rs['outcome']]}: {rs.get('reason')}",
+                                   title=f"{sym} {tf}: {label} research setup {SETUP_END_TEXT[rs['outcome']]} "
+                                         f"(simulation only)",
                                    evidence=[c["id"], rs["dedupe_key"]]))
             if c["id"] in old_ids:
                 if old["certainty"] != "DISPUTED" and c["certainty"] == "DISPUTED":

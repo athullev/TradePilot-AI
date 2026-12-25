@@ -86,3 +86,39 @@ None of these makes the implementation unsafe. Each is handled conservatively, b
 ## Verdict
 
 The engine conforms to the source for all 67 VERIFIED concepts and has no INCORRECT concept. The four PARTIAL concepts and the one NOT IMPLEMENTED concept (A05, A10, A15, FDZ, K0) are limited by missing source data or a deliberate spec restriction, not by known errors. Real-market validation (DEF-18) is still outstanding; see `TEST_RESULTS.md`.
+
+## Update: final validation phase (2026-12-25)
+
+I re-verified this matrix independently against the source package fingerprints. Theory PDF `50d1af48…` matches the manifest. The remaining fingerprints: spec PDF `8edfd83b…`; `TradePilot_Rulebook.json` `fd09f92d…`, byte-identical to `rulebook_1.0.0-proposed.json`; `TradePilot_Source_Matrix.csv` `6a67df9b…`; master prompt `edf588cb…`.
+
+| Status | Count | Change |
+|---|---|---|
+| VERIFIED | 67 | unchanged |
+| PARTIALLY VERIFIED | 4 (A05, A10, A15, FDZ) | unchanged |
+| NOT IMPLEMENTED | 1 (K0, no measurable source criterion) | unchanged |
+| INCORRECT | 0 | unchanged |
+| NOT APPLICABLE | 2 | unchanged |
+| UNRESOLVED | 1 (A06 / SC-05, decision U-5) | unchanged |
+
+What changed in this phase:
+
+- **New independent evidence for VERIFIED rows:**
+  - 157 per-template positive and negative tests (`test_structure_catalogue.py`);
+  - 76 independent Fibonacci and channel oracle tests (`test_measurement_oracle.py`);
+  - a real-data run on 102 genuine MT5 streams with 0 invariant violations;
+  - 160 real-data replay cuts with 0 look-ahead leaks.
+- **Defects outside the 75 rule concepts, fixed:**
+  - DEF-V1: spec C5 correction quarantine;
+  - DEF-V2: alert categories;
+  - DEF-V3: spec E3 staleness in the MTF matrix.
+  - See `REMEDIATION_CHANGELOG.md`.
+- **Decisions maintained:**
+  - Modern scope remains M01–M07.
+  - Overlap exceptions apply only to explicitly authorized roles and patterns.
+  - Unknown roles stay conditional or disputed.
+  - A child relying on an unresolved exception is never fully verified.
+  - Rulebook 1.0.0 is byte-identical.
+  - Rulebook 1.1.0 remains proposed (`DESIGN_FOR_REVIEW`).
+  - Disputed interpretations stay unranked.
+
+The earlier verdict's "real-market validation (DEF-18) is still outstanding" is now **partially discharged**. FX, metals and indices on M1–W1 were validated, as reported in `REAL_MARKET_VALIDATION_REPORT.md`. Equities, ETFs and live candle arrival were not validated.
