@@ -524,3 +524,12 @@ def test_def17_kinds_cache_never_changes_child_evidence(prof):
                 cached = child_evidence(*args, kinds_cache=cache)
                 again = child_evidence(*args, kinds_cache=cache)
                 assert fresh.as_dict() == cached.as_dict() == again.as_dict()
+
+
+def test_def12_seventeen_wave_extension_is_motive():
+    # p11 "composed of 5, 9, 13 or 17 waves": wave 3 is itself a 13-wave extended five (k = 3)
+    inner13 = tuple(p + 5 for p in EXT13)
+    ext17 = (100, 110) + inner13 + (170, 195)  # wave 1, wave 2 end = inner start, wave 3 (13), 4, 5
+    assert len(ext17) - 1 == 17
+    assert "I" in kinds(ext17, "3")
+    assert "I" not in kinds(ext17[:-2] + (108, 195), "3")  # outer wave 4 overlaps wave 1
