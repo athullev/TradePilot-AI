@@ -63,6 +63,11 @@ export interface EwScannerRow {
   stream_reason?: string | null;
   last_bar?: number | null;
   stale?: boolean | null;
+  /** Phase 3 backend freshness: LIVE, FRESH, DELAYED, STALE, MARKET_CLOSED, UNKNOWN_OFFSET, NO_QUOTE, NOT_CHECKED. */
+  freshness?: string | null;
+  lag_bars?: number | null;
+  quote_age_seconds?: number | null;
+  time_basis?: string | null;
   coverage?: number | null;
   last_analysis_at?: string | null;
   snapshot_id?: string | null;
@@ -221,9 +226,13 @@ export interface EwAlert {
   message: string;
   preview: boolean;
   created_at: string;
-  state: 'NEW' | 'READ' | 'ACKNOWLEDGED' | 'SNOOZED' | 'RESOLVED';
+  state: 'NEW' | 'READ' | 'ACKNOWLEDGED' | 'SNOOZED' | 'RESOLVED' | 'BASELINE' | 'EXPIRED' | 'SUPERSEDED';
   delivery_state: string;
   repeat_count: number;
+  /** Phase 2: 1 = urgent (invalidation, data integrity), 2 = important, 3 = informational. */
+  priority?: number;
+  expires_at?: string | null;
+  baseline?: number | boolean;
 }
 
 // ---------------- endpoints ----------------
@@ -248,7 +257,7 @@ export const EW_ENDPOINTS = {
   mtf: (symbol: string, profile: EwProfile) => `${BASE}/mtf/${enc(symbol)}${qs({ profile })}`,
   scenarios: (symbol: string, timeframe?: string, profile?: EwProfile) => `${BASE}/scenarios${qs({ symbol, timeframe, profile })}`,
   revisions: (scenarioId: string) => `${BASE}/scenarios/${enc(scenarioId)}/revisions`,
-  alerts: (p: { category?: string; symbol?: string; state?: string; unread_only?: boolean; include_preview?: boolean; limit?: number }) =>
+  alerts: (p: { category?: string; symbol?: string; state?: string; unread_only?: boolean; include_preview?: boolean; limit?: number; active_only?: boolean; priority_max?: number }) =>
     `${BASE}/alerts${qs(p)}`,
   alertAction: (action: 'read' | 'acknowledge' | 'snooze' | 'resolve') => `${BASE}/alerts/${action}`,
   diagnostics: `${BASE}/diagnostics`,
@@ -327,13 +336,40 @@ export function directionText(bias: string | null | undefined): string {
   }
 }
 
-export type Freshness = 'fresh' | 'stale' | 'unknown';
+export type Freshness = 'live' | 'fresh' | 'delayed' | 'stale' | 'closed' | 'unknown';
 
-export function freshness(row: Pick<EwScannerRow, 'stale' | 'stream_state'>): Freshness {
+/**
+ * Display freshness from the backend's freshness state. A bare ``stale: false`` is NOT evidence of
+ * fresh data (a closed market also has it), so without an explicit backend state the result is
+ * 'unknown' unless the data is known stale. Never shows stale, closed or unverified data as live.
+ */
+export function freshness(row: Pick<EwScannerRow, 'stale' | 'stream_state'> & { freshness?: string | null }): Freshness {
   if (row.stream_state !== 'ANALYSED') return 'unknown';
-  if (row.stale === true) return 'stale';
-  if (row.stale === false) return 'fresh';
-  return 'unknown';
+  switch ((row.freshness ?? '').toUpperCase()) {
+    case 'LIVE': return 'live';
+    case 'FRESH': return 'fresh';
+    case 'DELAYED': return 'delayed';
+    case 'STALE': return 'stale';
+    case 'MARKET_CLOSED': return 'closed';
+    case 'UNKNOWN_OFFSET': case 'NO_QUOTE': case 'NOT_CHECKED': return 'unknown';
+    default: return row.stale === true ? 'stale' : 'unknown';
+  }
+}
+
+const FRESHNESS_TEXT: Record<Freshness, string> = {
+  live: '● Live (advancing)',
+  fresh: '○ Current (not advancing)',
+  delayed: '◐ Delayed',
+  stale: '✕ Stale',
+  closed: '■ Market closed (historical)',
+  unknown: '? Unknown',
+};
+
+/** Text label, never colour-only. ``unknown`` explains why when the broker offset is not configured. */
+export function freshnessText(row: Pick<EwScannerRow, 'stale' | 'stream_state'> & { freshness?: string | null }): string {
+  const f = freshness(row);
+  if (f === 'unknown' && (row.freshness ?? '').toUpperCase() === 'UNKNOWN_OFFSET') return '? Unknown (broker UTC offset not set)';
+  return FRESHNESS_TEXT[f];
 }
 
 const STATE_GROUP: Record<string, 'ok' | 'wait' | 'bad' | 'off'> = {
@@ -365,6 +401,39 @@ export function zoneText(zone: [string, string] | null | undefined): string {
 export function horizonText(h: { bars_min: number | null; bars_max: number | null } | undefined): string {
   if (!h || h.bars_min === null || h.bars_max === null) return 'No horizon';
   return `${h.bars_min}–${h.bars_max} bars`;
+}
+
+export const EW_ALERT_VIEWS: { value: string; label: string; state?: string; active_only: boolean }[] = [
+  { value: 'active', label: 'Active', active_only: true },
+  { value: 'BASELINE', label: 'Baseline (first scan, not notified)', state: 'BASELINE', active_only: false },
+  { value: 'SUPERSEDED', label: 'Superseded (count or scenario invalidated)', state: 'SUPERSEDED', active_only: false },
+  { value: 'EXPIRED', label: 'Expired', state: 'EXPIRED', active_only: false },
+  { value: 'RESOLVED', label: 'Resolved', state: 'RESOLVED', active_only: false },
+  { value: 'all', label: 'Full history', active_only: false },
+];
+
+export function priorityText(p: number | null | undefined): string {
+  switch (p) {
+    case 1: return 'P1 urgent';
+    case 2: return 'P2 important';
+    case 3: return 'P3 info';
+    default: return 'P? unclassified';
+  }
+}
+
+const ALERT_STATE_TEXT: Record<string, string> = {
+  NEW: 'New', READ: 'Read', ACKNOWLEDGED: 'Acknowledged', SNOOZED: 'Snoozed', RESOLVED: 'Resolved',
+  BASELINE: 'Baseline: condition already present at the first scan; not notified',
+  EXPIRED: 'Expired: lifetime elapsed', SUPERSEDED: 'Superseded: its count or scenario was invalidated',
+};
+
+export function alertStateText(state: string): string {
+  return ALERT_STATE_TEXT[state] ?? stateText(state);
+}
+
+/** Operator actions apply only to alerts that are still active. */
+export function alertIsActionable(state: string): boolean {
+  return state === 'NEW' || state === 'READ' || state === 'ACKNOWLEDGED' || state === 'SNOOZED';
 }
 
 /** Map price range to SVG y; guards a flat range. */

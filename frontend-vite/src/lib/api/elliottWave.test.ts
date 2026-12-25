@@ -8,6 +8,10 @@ import {
   fmtLevel,
   fmtPct,
   freshness,
+  freshnessText,
+  alertIsActionable,
+  alertStateText,
+  priorityText,
   horizonText,
   profileLabel,
   scaleY,
@@ -55,9 +59,27 @@ test('direction and state are expressed as text, not colour only', () => {
 
 test('freshness treats missing data as unknown, never fresh', () => {
   assert.equal(freshness({ stale: null, stream_state: 'ANALYSED' }), 'unknown');
-  assert.equal(freshness({ stale: false, stream_state: 'ANALYSED' }), 'fresh');
+  // Phase 6: a bare stale=false is not proof of fresh data (a closed market has it too).
+  assert.equal(freshness({ stale: false, stream_state: 'ANALYSED' }), 'unknown');
   assert.equal(freshness({ stale: true, stream_state: 'ANALYSED' }), 'stale');
   assert.equal(freshness({ stale: false, stream_state: 'INSUFFICIENT_HISTORY' }), 'unknown');
+});
+
+test('freshness follows the backend state and never shows closed or unverified data as live', () => {
+  const row = (f: string, stale: boolean | null = false) => ({ stale, stream_state: 'ANALYSED', freshness: f });
+  assert.equal(freshness(row('LIVE')), 'live');
+  assert.equal(freshness(row('FRESH')), 'fresh');
+  assert.equal(freshness(row('DELAYED')), 'delayed');
+  assert.equal(freshness(row('STALE', true)), 'stale');
+  assert.equal(freshness(row('MARKET_CLOSED')), 'closed');
+  assert.equal(freshness(row('UNKNOWN_OFFSET', null)), 'unknown');
+  assert.equal(freshness(row('NO_QUOTE', null)), 'unknown');
+  assert.equal(freshness({ ...row('LIVE'), stream_state: 'QUARANTINED' }), 'unknown');
+  assert.match(freshnessText(row('UNKNOWN_OFFSET', null)), /offset not set/);
+  assert.match(freshnessText(row('MARKET_CLOSED')), /closed/i);
+  for (const f of ['MARKET_CLOSED', 'STALE', 'DELAYED', 'UNKNOWN_OFFSET', 'NO_QUOTE']) {
+    assert.doesNotMatch(freshnessText(row(f, f === 'STALE')), /live/i);
+  }
 });
 
 test('decision counts and chart scaling', () => {
@@ -84,4 +106,14 @@ test('disputed interpretations are flagged and never presented as valid counts',
   const valid = { certainty: 'VERIFIED_TO_DEPTH', unranked: false, disputed_alternatives: [], children: [] };
   assert.equal(isDisputedInterpretation(valid), false);
   assert.equal(isDisputedInterpretation({ ...valid, disputed_alternatives: ['ROLE12:DISPUTED_OBSERVED_TERMINAL_VARIANT'] }), true);
+});
+
+test('alert states and priority are explained in text', () => {
+  assert.match(alertStateText('BASELINE'), /not notified/);
+  assert.match(alertStateText('SUPERSEDED'), /invalidated/);
+  assert.match(alertStateText('EXPIRED'), /expired/i);
+  assert.equal(priorityText(1), 'P1 urgent');
+  assert.equal(priorityText(undefined), 'P? unclassified');
+  for (const st of ['BASELINE', 'EXPIRED', 'SUPERSEDED', 'RESOLVED']) assert.equal(alertIsActionable(st), false);
+  for (const st of ['NEW', 'READ', 'ACKNOWLEDGED', 'SNOOZED']) assert.equal(alertIsActionable(st), true);
 });

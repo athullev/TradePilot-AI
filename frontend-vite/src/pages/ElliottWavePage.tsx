@@ -9,6 +9,10 @@ import { DataNotice, DataStatePanel, SectionHeader, SegmentedControl } from '../
 import { getRuntimeApiConfig } from '../lib/api/config';
 import {
   EW_ALERT_CATEGORIES,
+  EW_ALERT_VIEWS,
+  alertIsActionable,
+  alertStateText,
+  priorityText,
   EW_TIMEFRAMES,
   decisionCounts,
   disputedTags,
@@ -18,6 +22,7 @@ import {
   fmtPct,
   fmtUtc,
   freshness,
+  freshnessText,
   horizonText,
   isDisputedInterpretation,
   profileLabel,
@@ -201,7 +206,7 @@ function ScannerView({ profile, onOpen }: { profile: EwProfile; onOpen: (symbol:
                     <Td>{r.category}</Td>
                     <Td>{r.timeframe ?? '—'}</Td>
                     <Td><span title={r.stream_reason ?? r.instrument_reason ?? ''}><StateChip state={r.stream_state ?? r.instrument_state} /></span></Td>
-                    <Td>{freshness(r)}</Td>
+                    <Td><span title={r.lag_bars !== null && r.lag_bars !== undefined ? `History lag ${r.lag_bars} bar(s)${r.quote_age_seconds !== null && r.quote_age_seconds !== undefined ? `; quote ${Math.round(r.quote_age_seconds)} s old` : ''}` : ''} data-freshness={freshness(r)}>{freshnessText(r)}</span></Td>
                     <Td>{fmtUtc(r.last_bar)}</Td>
                     <Td>{r.count_template ? `${r.count_template} ${r.count_name ?? ''} (${r.count_scale})` : (r.count_status ?? '—')}{r.count_dominant ? ' · dominant' : ''}</Td>
                     <Td>{r.count_stage ?? '—'}</Td>
@@ -461,7 +466,11 @@ function AlertsView({ onOpen }: { onOpen: (symbol: string, timeframe: string) =>
   const [category, setCategory] = useState('');
   const [unread, setUnread] = useState(false);
   const [preview, setPreview] = useState(true);
-  const feed = useEwAlerts({ category: category || undefined, unread_only: unread, include_preview: preview, limit: 200 });
+  const [view, setView] = useState('active');
+  const [priorityMax, setPriorityMax] = useState(3);
+  const v = EW_ALERT_VIEWS.find((x) => x.value === view) ?? EW_ALERT_VIEWS[0];
+  const feed = useEwAlerts({ category: category || undefined, unread_only: unread, include_preview: preview, limit: 200,
+    state: v.state, active_only: v.active_only, priority_max: priorityMax < 3 ? priorityMax : undefined });
   const [note, setNote] = useState<string | null>(null);
   const act = async (fn: () => Promise<unknown>) => {
     try { await fn(); feed.refresh(); } catch (e) { setNote(e instanceof Error ? e.message : 'Action failed.'); }
@@ -475,6 +484,18 @@ function AlertsView({ onOpen }: { onOpen: (symbol: string, timeframe: string) =>
             {EW_ALERT_CATEGORIES.map((c) => <option key={c} value={c}>{stateText(c)}</option>)}
           </select>
         </label>
+        <label>View
+          <select value={view} onChange={(e) => setView(e.target.value)} className="ml-2 rounded border border-[#2C2A24] bg-[#11110F] px-2 py-1 text-xs text-[#F1EFEA]">
+            {EW_ALERT_VIEWS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+          </select>
+        </label>
+        <label>Priority
+          <select value={priorityMax} onChange={(e) => setPriorityMax(Number(e.target.value))} className="ml-2 rounded border border-[#2C2A24] bg-[#11110F] px-2 py-1 text-xs text-[#F1EFEA]">
+            <option value={3}>All</option>
+            <option value={2}>P1–P2</option>
+            <option value={1}>P1 only</option>
+          </select>
+        </label>
         <label><input type="checkbox" checked={unread} onChange={(e) => setUnread(e.target.checked)} /> Unread only</label>
         <label><input type="checkbox" checked={preview} onChange={(e) => setPreview(e.target.checked)} /> Include preview alerts</label>
         <span>{feed.data ? `${feed.data.unread} unread` : ''}</span>
@@ -483,7 +504,7 @@ function AlertsView({ onOpen }: { onOpen: (symbol: string, timeframe: string) =>
       {feed.error && !feed.data ? (
         <DataStatePanel kind={errorKind(feed.error)} message={feed.error} onRetry={feed.refresh} />
       ) : !feed.data ? <DataStatePanel kind="loading" /> : feed.data.items.length === 0 ? (
-        <DataStatePanel kind="empty" title="No alerts" />
+        <DataStatePanel kind="empty" title="No alerts" message={view === 'active' ? 'No active alerts. Conditions present at the first scan are recorded under the Baseline view and are not notified.' : undefined} />
       ) : (
         <ul className="space-y-2">
           {feed.data.items.map((a) => (
@@ -491,18 +512,21 @@ function AlertsView({ onOpen }: { onOpen: (symbol: string, timeframe: string) =>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium text-[#F1EFEA]">{a.title}</span>
                 <span className="rounded border border-[#2C2A24] px-1.5 text-[#9A958B]">{a.severity.toUpperCase()}</span>
+                <span className="rounded border border-[#2C2A24] px-1.5 text-[#D8D4CC]" data-priority={a.priority ?? ''}>{priorityText(a.priority)}</span>
                 <span className="text-[#9A958B]">{stateText(a.category)}</span>
                 {a.preview && <span className="rounded border border-[#4A4232] px-1.5 text-[#D9B970]">PREVIEW (provisional)</span>}
-                <span className="text-[#8F8A80]">{a.state} · {a.created_at.slice(0, 16).replace('T', ' ')} UTC{a.repeat_count ? ` · repeated ${a.repeat_count}×` : ''}</span>
+                <span className="text-[#8F8A80]" data-alert-state={a.state}>{alertStateText(a.state)} · {a.created_at.slice(0, 16).replace('T', ' ')} UTC{a.repeat_count ? ` · repeated ${a.repeat_count}×` : ''}{a.expires_at && alertIsActionable(a.state) ? ` · expires ${a.expires_at.slice(0, 16).replace('T', ' ')} UTC` : ''}</span>
               </div>
               <p className="mt-1 text-[#B5B0A6]">{a.message}</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {a.symbol && a.timeframe && (
                   <button type="button" onClick={() => onOpen(a.symbol as string, a.timeframe as string)} className="rounded border border-[#2C2A24] px-2 py-0.5 text-[#C9A65C] cursor-pointer">Open snapshot</button>
                 )}
+                {alertIsActionable(a.state) && (<>
                 <button type="button" onClick={() => act(() => ewActions.alertAction('acknowledge', [a.id]))} className="rounded border border-[#2C2A24] px-2 py-0.5 text-[#D8D4CC] cursor-pointer">Acknowledge</button>
                 <button type="button" onClick={() => act(() => ewActions.snooze([a.id], 60))} className="rounded border border-[#2C2A24] px-2 py-0.5 text-[#D8D4CC] cursor-pointer">Snooze 1h</button>
                 <button type="button" onClick={() => act(() => ewActions.alertAction('resolve', [a.id]))} className="rounded border border-[#2C2A24] px-2 py-0.5 text-[#D8D4CC] cursor-pointer">Resolve</button>
+                </>)}
               </div>
             </li>
           ))}
@@ -599,7 +623,10 @@ export function ElliottWavePage() {
       ) : (
         <>
           <StatusStrip />
-          <SegmentedControl ariaLabel="Elliott Wave views" value={tab} onChange={setTab} options={TABS} />
+          {/* Phase 6: six tabs are ~480 px wide; scroll them inside the viewport on phones (390 px) instead of widening the page. */}
+          <div className="max-w-full overflow-x-auto" data-testid="ew-tabs-scroll">
+            <SegmentedControl ariaLabel="Elliott Wave views" value={tab} onChange={setTab} options={TABS} />
+          </div>
           {tab === 'scanner' && <ScannerView profile={profile} onOpen={open} />}
           {tab === 'analysis' && <AnalysisView symbol={symbol} timeframe={timeframe} profile={profile} setTimeframe={setTimeframe} />}
           {tab === 'mtf' && <MtfView symbol={symbol} profile={profile} />}

@@ -148,6 +148,8 @@ def scanner_results(search: Optional[str] = Query(None, max_length=64), category
         rows.append({"symbol": s["symbol"], "category": inst["category"], "instrument_state": inst["state"],
                      "instrument_reason": inst["state_reason"], "timeframe": s["timeframe"], "stream_state": s["state"],
                      "stream_reason": s["reason"], "last_bar": s["last_bar"], "stale": q.get("stale"),
+                     "freshness": q.get("freshness"), "lag_bars": q.get("lag_bars"),
+                     "quote_age_seconds": q.get("quote_age_seconds"), "time_basis": q.get("time_basis"),
                      "coverage": q.get("coverage"), "last_analysis_at": s["last_analysis_at"],
                      "snapshot_id": s["latest_snapshot_id"], "profile": prof, **{f"count_{k}": v for k, v in summ.items()}})
     # Instruments without any stream still appear (never hidden from coverage).
