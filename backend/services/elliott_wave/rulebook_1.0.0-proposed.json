@@ -1,0 +1,2313 @@
+{
+  "schema_version": "1.0.0-proposed",
+  "source": {
+    "file": "Elliot Wave Theory.pdf",
+    "pages": 47,
+    "sha256": "50d1af48425f02a64f007a870fb719d584b7ded4930d7d6aff6f966f55531b92"
+  },
+  "mode": "ANALYSIS_ONLY",
+  "status": "DESIGN_FOR_REVIEW",
+  "classes": {
+    "H": "structural constraint",
+    "P": "proposed interpretation",
+    "Q": "unresolved",
+    "G": "guideline",
+    "X": "illustration",
+    "E": "engineering"
+  },
+  "evaluation": "ALL named gates plus declared grammar and confirmation. FAIL, PENDING, DISPUTED, PASS and NOT_APPLICABLE remain distinct. Predicates are typed IDs for dispatch. Never eval their descriptions. Synthetic vectors test geometry given matching child evidence.",
+  "profiles": {
+    "CLASSIC_PROFILE": {
+      "version": "1.0.0-proposed",
+      "templates": [
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C11",
+        "C12",
+        "C13",
+        "C14",
+        "C15",
+        "C16",
+        "C17",
+        "C18",
+        "C19",
+        "C20",
+        "C21"
+      ]
+    },
+    "MODERN_PROFILE": {
+      "version": "1.0.0-proposed",
+      "templates": [
+        "M01",
+        "M02",
+        "M03",
+        "M04",
+        "M05",
+        "M06",
+        "M07"
+      ],
+      "local_bases": {
+        "M01": "impulse",
+        "M02": "zigzag excluding BMAX",
+        "M03": "zigzag excluding CBEYOND",
+        "M04": "flat",
+        "M05": "running flat per reference only",
+        "M06": "contracting triangle",
+        "M07": "contracting triangle"
+      },
+      "wave_1_additions": [
+        "diagonal_1",
+        "diagonal_2",
+        "M01"
+      ],
+      "promote_reference_only_bases": false
+    },
+    "COMPARISON_PROFILE": {
+      "version": "1.0.0-proposed",
+      "coordinator_only": true,
+      "runs": [
+        "CLASSIC_PROFILE",
+        "MODERN_PROFILE"
+      ],
+      "merge": false
+    }
+  },
+  "policy_sections": {
+    "B1": "### B1 | Profile isolation and versioning\n\nCompile two independent, immutable manifests. Comparison is a coordinator. It cannot generate a third interpretation by borrowing successful predicates.\n\n#### CLASSIC_PROFILE   /   1.0.0-proposed\n\nRegister C01-C21 only. Evaluate the stated regular impulse conditions without a 50% or 51.5% ceiling from software settings. Preserve the p10 exceptions as separate unresolved branches. No Modern fallback on a failed Classic gate. C14, C15 and C20 expose evidence even when a source conflict prevents acceptance.\n\n#### MODERN_PROFILE   /   1.0.0-proposed\n\nRegister M01-M07 as named discoveries. Materialize a separate Modern-local base grammar for referenced impulse, zigzag, flat, running flat and contracting triangle definitions. Explicitly include diagonal 1 and 2 as wave-1 child options per p23. Retain M01 there too. Reference expansions must be enumerated, tagged with pages and tested as independent Modern fixtures. A Modern validator must never call a Classic registry or count.\n\nFor local references, copy the required predicate semantics only. Use C01 with its stated structural conditions as the impulse base before M01 additions, C08 minus BMAX for M02, C08 minus CBEYOND for M03, C11 plus failure for M04, the p22 structure and p26-27 failure for M05, and C13 plus a slope for M06/M07. Use the explicit M rows as the final predicate sets. Reference-only bases cannot be promoted to additional top-level Modern discoveries by default. Generic child arities remain observable. Unspecified Modern parent permissions are unknown. The source does not publish an exhaustive Modern manifest.\n\n#### COMPARISON_PROFILE   /   1.0.0-proposed\n\nFreeze one data revision and as-of value. Evaluate independent profile graphs, identical swing inputs, then match by instrument, interval, scale, direction and ordered boundaries. Report exact structure agreement, compatible direction, different subtype, conflicting test, ineligible and unpaired separately. Compare rounded displays only after matching. Never pool scores or votes.\n\n> Version discipline    Store manifest, evaluator, policy, configuration and source digests in every snapshot. Unknown predicate, unsupported version or circular reference fails configuration load. Changing a rule creates a new version with regression fixtures.",
+    "B2": "### B2 | How to evaluate the catalog\n\nEach row below is a typed template. The start is pivot zero. A five-leg structure has six boundary points. A three-leg structure has four. A connector has two plus its internal points.\n\n#### Parsing and detection\n\nRead labels left to right. WX1YX2Z means W, X1, Y, X2, Z. Test both first-leg signs. Sample consecutive alternating boundaries at one chosen degree, reject zero movement and unsorted times, then attach child spans filling each leg. Check leg direction against the local start, with alternating signs. This orientation of composite endpoints is an E convention. If a complex correction ends against its first move, preserve a separate disputed net-direction candidate rather than quietly dropping it.\n\nI means impulsive family, R corrective family. R3 and I5 additionally require respectively three and five direct legs. ZZ means a validated zigzag, FL a regular flat, X a corrective connector wrapper with flanking components. A corrective triangle can fill an R slot where its parent role is eligible. A 3 printed for a generic correction describes its kind, unless a specific count is required. Record both kind and arity. At the observation floor verify direct sub-leg counts and direction. Never certify an unobserved internal kind from endpoints.\n\n#### Validation and confirmation\n\nRun the named tests and required child tests on the candidate prefix as soon as operands are final. PASS, FAIL, PENDING, DISPUTED and NOT_APPLICABLE are distinct. The first proven nonconflicting mandatory failure invalidates that interpretation. Retain all failure reasons. If a known conflict is the sole obstacle, preserve the strict failure and an unranked disputed interpretation. Unavailable required input stays pending. Qualitative cues never earn a structural pass by themselves.\n\nCompletion needs final confirmed pivots, proven required internals to the declared inspection depth, satisfied compulsory roles, clean coverage and no unresolved mandatory conflict. Store that depth. Missing lower resolution yields a partial shape only. Only rules named on a template add overlap restrictions. Context described as typical affects evidence only. No later reversal is required to label a completed historical shape unless explicitly specified.\n\n> Testing convention    All example price paths are synthetic in arbitrary price units, equally spaced with confirmed extrema, matching child fixtures and applicable roles unless a case explicitly tests a missing input. A path alone tests geometry only. Mirror by price reflection and swap signed subtypes.",
+    "B3": "### B3 | Boundary and conflict policy\n\nAn implementation choice is reviewable when its effect is visible in the result. Persist both the original rule text summary and a reason code for every departure.\n\n#### Extensions and resolution\n\nFor each candidate extension, collapse a verified five in the designated motive slot into one parent leg. Repeat on motive descendants. One expansion adds four visible legs, so 5+4k with k=1,2,3 yields 9,13,17 and 10,14,18 flattened points. A generic five alone proves no extension. For nine the sequence alternates five and corrective three through the last five. Save the full nested path and the expanded frontier used for counting. A triangle in a corrective slot stays one slot at that frontier.\n\n“Much longer” lacks a number. An engineering classifier compares the designated motive length with the larger of the other two. Log the ratio and rank it, without creating a source minimum. A proposed prominence cut of 1.20 may mark an engineering subtype for sensitivity testing only. The three positive vectors exceed that value. Keep the ordinary count even if the annotation is undecided.\n\n#### Triangle and flat disputes\n\nFor a numbered triangle read A through E as legs 1 through 5. Evaluate the literal test and diagram geometry in parallel. In expansion L4>L3 forces D past B. A running B longer than A rules out an all-five A-longest reading. Never require both inconsistent interpretations. A terminal Y/Z triangle may be shown as the p21 interpretation while strict direct placement remains disputed. For C20 and M05 record whether the C path intersects the closed A range, whether it reaches A’s end and whether B is a clear three.\n\n#### Comparisons and invalidation\n\nUse price extremes over the full validated leg for territorial rules. Compare end pivots for explicit end rules. On a shared boundary bar with uncertain extremum order, require finer data or mark the path disputed. Nominally equal tick prices compare equal. Cross multiplication handles hard fractions. Evidence tolerances never relax an inequality. P predicates define a versioned subtype, Q branches cannot produce a qualified signal by default.\n\nA hard failure is local to its hypothesis. Failing a subtype does not erase other candidates. Do not apply future completion tests to a growing fifth. A closed, confirmed fifth cannot have its earlier label replaced after a later breakout.",
+    "B17": "### B17 | Finite child proof and placement\n\nA finite dataset cannot prove infinitely nested theory. A completion label must identify the specific depth and resolution that were inspected.\n\n#### Leaf contract   /   E\n\nUse inspection depth one as the minimum for an eligible outer shape. At that depth require direct child spans for each specified leg. A terminal observed primitive is an alternating swing between confirmed pivots. It carries no inferred internal type. A leaf family check consumes primitive swings and verifies the declared arity, signed path, price tests and allowed role, with deeper internals marked OUT_OF_SCOPE. Never treat a single primitive as a proved impulse or correction.\n\nAn observed three with compatible corrective geometry can witness a generic R3 requirement. An observed five witnesses I only if an eligible motive geometry survives. A corrective five requires its own eligible triangle or composite geometry. If distinct kinds still fit and a parent relies on deciding between them, fork both interpretations and mark that dependency UNCERTAIN until deeper evidence resolves it. Apply an analogous rule to ZZ, FL and X. A typed compound still needs all named components and connectors. An inspection budget cannot excuse a missing compulsory component.\n\n#### Role binding\n\nThe enclosing leg label is the candidate’s role. If unresolved, stage role-constrained candidates as conditional edges with their allowed role set. Bind those edges when a parent consumes them, retesting context and ancestry. A standalone high-level count with an unknown compulsory role stays conditional. Wave 3 overlap restrictions apply inside the evaluated third-wave structure. Ordinary fifth and A illustrations cannot waive an explicit prohibition.\n\nTreat X in WXY as X1 for BRIDGE. Distinguish X1 from X2 by ordinal and require different edge IDs. Verify that an X child is corrective without recursively demanding a second X wrapper around that same span. Contraction, expansion and running are separate observations. Put an engineering subtype and its broader geometry in the same display family.\n\n#### Unambiguous negative controls\n\nA known five of the wrong kind fails a required child test. An unseen fifth leg is PENDING, not a failed truncation. A long B without measured C cannot decide between expanded and running flat. The same parent span may have several verified reconstructions. Save the exact accepted subtree with each revision and do not pool their evidence.",
+    "C3": "### C3 | Causal swing detection\n\nProcess one canonical completed bar at a time for each independent stream and scale. Tick movement may move a dotted endpoint. A confirmed endpoint is append-only.\n\n#### Independent detector modes\n\nFRACTAL confirms a high at i only when H[i] exceeds every preceding L high and is at least every following R high. Low mirrors with strict left and weak right. This selects the earliest equal extreme. Require L,R>=1. Evaluate only upon receiving final bar i+R. Buffer every unresolved candidate. Reject a simultaneous high and low on one candle unless finer events establish order. Standalone fractal observations need not alternate.\n\nREVERSAL tracks one running extreme. HYBRID additionally requires that extreme to meet the fractal test. Initialize both possible directions after warm-up. First unambiguous qualifying reversal establishes the first anchor. If both qualify in one bar, log ambiguity and restart from the next unambiguous bar. No direction inferred from future returns.\n\n#### Up leg example, mirror for low\n\nAt each new final bar j, replace the provisional high only on a strictly higher high. Freeze the new threshold from observations through j-1. On the bar that updates the high, do not infer a subsequent low. Require j>i for a reversal from high i. Use H[i]-close[j]>=threshold_i plus minimum separation, minimum leg size from last confirmed opposite and, for HYBRID, the L/R condition. If price reverses early, recheck at the first eligible close. No backdated lock. A failed left test keeps the candidate provisional until a later eligible extreme or explicit reset.\n\nLock at the current bar’s availability. For the opposite candidate scan only known bars strictly after i through j for the earliest minimum. Freeze that candidate’s parameters using its own prior data. Process another confirmation no earlier than the next event. Record competing observations skipped by that conservative convention.\n\n#### Building a usable chain\n\nFor pure FRACTAL keep all confirmed observations immutable. Build alternating edges using the first opposite qualified fractal satisfying size and separation. Suppress later same-side duplicates in that chain. If a more extreme same-side turn would invalidate the path, mark that chain stale and fork a new chain from the observation. Do not move a confirmed pivot. Reject a chain that skips a contradicting extremum. Restart after unexplained gaps and require a fresh warm-up.",
+    "C4": "### C4 | Bounded wave search\n\nA candidate is an ordered parse of observed swings. A valid partial sequence can survive alongside incompatible explanations of its next leg.\n\n#### Generation algorithm\n\nIndex edges by start, end, degree, profile, kind and direction. At each new confirmed endpoint add primitive adjacent swing edges. Instantiate every eligible first-label template on eligible edges. Extend prefixes ending at that edge’s start using the next required kind, sign and context. Keep both 1/A and 2/B readings when applicable. Reject impossible prefixes immediately, defer comparisons whose operands are incomplete. Evaluate the entire interval, including intervening wicks, for territory checks.\n\nOn completion, reduce accepted child spans into parent edges of the next coarser degree. Re-run only the joins they unlock. Child intervals tile their parent in order, sharing boundary pivots. A connector wrapper consumes an already classified corrective span. Forbid same-span recursion except a single typed role wrapper. Each inner expansion consumes a strictly finer degree or a smaller finite span. Cap depth, interval lookback and frontier size per version.\n\n#### Audit and search limits\n\nCanonical keys include profile and version, stream, revision, degree, pattern, ordered pivots, normalized roles and child-tree digest. Multiple paths to one tree collapse. Keep separate parses where true child alternatives differ. Group equivalent economic paths for display and avoid double voting. Pin active scenarios and invalidation watchers outside the beam.\n\nFor a trial budget use 300 confirmed pivot endpoints per scale, 64 prefixes per end/degree/family/next slot and 6 nested levels. Preserve one viable candidate per orientation and family before score truncation. Order deterministically by verified constraints, coverage, partial evidence and canonical key. Report evaluated, pruned and skipped totals with SEARCH_LIMITED. A capped search cannot prove absence or unique dominance. Verify on small exhaustive oracles.\n\n#### New pattern contract\n\nSupply a versioned descriptor, compatible profile, pages or E provenance, labels, child kinds, role masks, ordered predicates, dependency set, prefix checks, target selectors, evidence and reason formatter. Include positive, negative, mirror, boundary and unknown fixtures. Reject duplicates, cycles, unregistered operators or predicates without evidence mapping. Do not load executable expressions from data.",
+    "C5": "### C5 | Lifecycle, revisions and comparison\n\nA later observation can disprove a forecast without changing the historical fact that the forecast existed.\n\n#### Independent state axes\n\nLifecycle = DEVELOPING, COMPLETED, INVALIDATED or SUPERSEDED. Certainty = VERIFIED_TO_DEPTH, UNCERTAIN or DISPUTED. Role = PRIMARY, ALTERNATE_1, ALTERNATE_2 or RETAINED. Stage = observed prefix length and next possible labels. Provisional overlays have a separate key. Store ordered revisions for extending a prefix. A branch fork creates a distinct hypothesis with a predecessor ID.\n\nRun a watcher for every condition enforceable before the next pivot. For example, during 2 a price past origin fails ORIGIN2. During ordinary 4 entry into 1 territory invalidates that mapping, subject to the role policy. A fifth still below 3 is not a failure until a final fifth exists. A short-lived tick breach is a preview warning. Confirm historical wick violations only on a completed bar with known placement. Do not apply a developing-wave watcher after its window ends.\n\n#### Results\n\nINSUFFICIENT_DATA indicates failed coverage, warm-up, missing required internals or stale input. NO_VALID_COUNT requires a complete permitted search with enough evidence and all candidates eliminated. UNCERTAIN covers unresolved or truncated searches. VIABLE returns one or more qualified interpretations. DOMINANT is a display distinction under D’s margin test, never a guarantee. Return up to three diverse visible candidates and a paged audit history including rejections and invalidations.\n\n#### Correction policy\n\nReprocessing requires explicit reason, authorized scope, old and new source versions, batch diff and earliest affected timestamp. Fork a new revision. Restore a checkpoint before the earliest affected dependency, including volatility warm-up. Replay to current watermark, compare, then switch the active pointer atomically. Old snapshots, counts and pivots remain readable by revision. Ordinary reconnect does not authorize revision. Changes to historical bars enter quarantine.\n\n#### Explanation layer\n\nGenerate a deterministic summary first. Optional model input contains only approved structured facts and reference IDs. Enforce a schema containing evidence pointers, candidate differences, invalidations, conflicts and limitations. Check every numeric assertion, label and status against the snapshot. Reject invented facts, probability or instructions. Use the deterministic text on timeout or mismatch. No tools, broker access, writes or ranking authority for this model.",
+    "D1": "### D1 | Coordinates and volatility\n\nAll formulas here are engineering translations. The catalog identifies which inequalities and ratios the PDF actually supplies. Variables are local to one stream, degree, profile and observation cutoff.\n\n#### Geometry\n\nP_i is the price of boundary i in quote units. t_i is its increasing closed trading-bar index. For ABCDE, A=1 through E=5. s=sign(P1-P0) with values +1 or -1. q_i=s*(P_i-P0) in price units. L_i=abs(P_i-P_(i-1)). Direction of leg i is s*(-1)^(i-1). The sign refers to the first leg, not necessarily the enclosing trend. Compare normalized prices in all signed tests except physical channel slope.\n\nRange i is the closed high-low envelope of the leg’s observed path. Its overlap width with j is min(high_i,high_j)-max(low_i,low_j). Negative means a gap, zero contact, positive penetration. The normalized path minimum uses lows when s=+1 and raw highs when s=-1. Reject nonfinite values, nonpositive time deltas and zero-length legs. Ratio with zero reference is undefined, never rounded up to evidence.\n\nPoint u is the broker point, tick h is the minimum price increment. Both must be positive. Preserve raw values. Check tradable prices against h using declared representation tolerance before converting to integers. A data-grid discrepancy triggers a flag or quarantine, never silent rescaling. Carry projections in decimal form and show raw and rounded outputs.\n\n#### Scale from completed bars\n\nTR_j=max(H_j-Low_j,abs(H_j-Close_prev),abs(Low_j-Close_prev)). Use a valid previous close. Initialize Wilder ATR with the arithmetic mean of n complete true ranges. Thereafter ATR_j=((n-1)*ATR_prev+TR_j)/n. Reset and rewarm after an unexplained gap. n=14 is an E starting point, not a PDF rule.\n\nFor an extreme at i use A=ATR_(i-1). Volatility regime v=clip(A/median(prior m known ATRs),0.5,2). m=50 for the first test. Missing required baseline or nonpositive denominator means WARMUP. No future normalization. Define g=sign(Close_(i-1)-Close_(i-1-k)) for k=10 and enough history. An unused mode has no warm-up dependency.",
+    "D3": "### D3 | Projections, tolerances and zones\n\nUse one record per eligible ratio and source, computed only after its anchors are known. Approximate relationships add evidence. Mandatory tests use the independent predicate registry.\n\n#### Projection kernel\n\nFor reference start a and end b let L=abs(P_b-P_a)>0. For target origin O, positive ratio r and target direction d in {-1,+1}, T_raw=O+d*r*L in quote price. Retracement d opposes the reference move. Extension d follows the target leg sign. For a matched endpoint P, observed ratio r_obs=d*(P-O)/L. Negative values point the wrong way. Keep signed error P-T_raw, absolute error, tick error and abs(r_obs-r).\n\nUse tolerance tau=max(k*h, delta_r*L, beta*ATR_at_origin) in price. Trial k=2, delta_r=0.02 and beta=0 unless explicitly enabled. Require tau>0. Score fit=max(0,1-abs(P-T_raw)/tau) only on directionally valid matched observations. Show the inclusive hit flag abs(error)<=tau separately. If target leg has not ended, show a pending projection and null actual deviation. Historical contact and final-leg fit are different events.\n\n#### Nearby targets\n\nConstruct [T_raw-tau,T_raw+tau] intervals. Sort by price and reference ID. Group only while a common intersection survives. Report that intersection, all origin IDs and number of independent reference spans. Retain one best fit per reference, target and ratio family. Avoid inflating evidence with both rounded and precise ratios, formulas sharing anchors, or repeated labels. Prospective clusters cannot score as observed hits.\n\n#### Evidence payload\n\nSave evidence ID, count revision, page and row ID, reference wave and both pivot IDs, O and its ID, r and original printed value, sign, raw and tick-display prices, selected tolerance components, as-of and earliest eligibility, actual endpoint and deviation, class, state and any assumptions. Include price zones from referenced subwaves as separate anchors. A missing inner fourth yields unknown, never a derived guess.\n\n> Example   /   SYNTHETIC    P0=100, P1=120, P2=110. For 3 at 1.618 the target is 142.36. With h=0.01 and tau=0.40, an endpoint of 142.46 gives error +0.10, r_obs=1.623, fit 0.75. Reflecting all prices about 100 gives a target of 57.64.",
+    "D4": "### D4 | Channel geometry and break events\n\nA channel projects a price at a specified time. It does not provide a unique target timestamp. Display a line or a time-stamped scenario rather than a timeless price.\n\n#### Line and parallel\n\nFor confirmed anchors i,j define m=(P_j-P_i)/(t_j-t_i) in price per trading bar. line(i,j,t)=P_i+m*(t-t_i). Its parallel through k is P_k+m*(t-t_k). Record anchor times, origin, method, slope, intercept and time basis. At t let hi=max(line1,line2), lo=min(line1,line2), mid=(hi+lo)/2 and W=hi-lo. A single line keeps its secondary boundary and width null until constructed.\n\nUse trading-bar indices as default so closures consume no fictitious bars. An elapsed-UTC-seconds sensitivity uses a new method ID. Zero time difference, missing anchors, invalid time order or zero width for a two-line parallel channel means invalid geometry. For converging sides evaluate only before the intersection. In q space gap(t)=line_q(1,3,t)-line_q(2,4,t). Convergence uses the signed gap, not the absolute width after a crossing.\n\n#### Deviation and breaks\n\nFor evaluated price P compute outside=max(0,lo-P,P-hi) and normalized deviation outside/max(W,h) when W exists. For a target line use signed P-line(t). Use epsilon=max(h,0.05*ATR_at_construction) as an E test start, using h alone if ATR is optional and unavailable. High>hi+epsilon or low<lo-epsilon marks a wick excursion. Two consecutive completed closes outside the same side mark a sustained break. Re-entry needs a later completed close inside. A tick alone is provisional. Record both raw events and policy version.\n\n#### Validity and fit\n\nStore channel ID, source row, construction and availability time, parameters, validity horizon, side identities, projected prices and requested horizons, last observed deviations, wick and close breaks, containment and re-entry time. Measure the fraction of eligible nonanchor bars whose full range fits within tolerance. Treat zero observations as missing. No back-scoring fitted anchors as successful predictions. Use direction of the projected leg to select the intended boundary, including in bear cases.",
+    "D5": "### D5 | Channel selection and worked checks\n\nK1-K6 are constructions stated by the source. K7 and K8 need explicit anchor conventions. A required diagonal convergence test is independent of channel evidence scoring.\n\n#### Engineering conventions\n\nK4 steepness proxy = absolute speed of 3 divided by speed of 1, where speed_i=L_i/(t_i-t_(i-1)). Record both fixed K3 and K4 when available. Flag a ratio >=2 for a sensitivity test. Do not condition a forecast for 5 on observed speed of a future 5. A geometry-only momentum proxy is price per bar divided by prior ATR. Compare accelerations as changes in normalized speed. Price-derived features and broker tick activity remain separate.\n\nFor K7 fix the line through the first zigzag’s origin and B. Draw the parallel through A. Freeze at that B’s confirmation. Score subsequent C, X and Y bars only after anchor availability. Also record how much of the first structure remained observable after confirmation. A descriptive fit through all endpoints is allowed if labelled retrospective and excluded from forward evidence. No exclusive chart ratio, breakout size or stop derives from the PDF.\n\nFor K8 use AC and BD, or 1-3 and 2-4, recording both slopes. For Modern contracting subtypes require positive shrinking gap over t2 to t5. Mid-slope=(m_AC+m_BD)/2 in raw price per bar. Trial eps_slope=h/(t5-t1). Label neutral within that band. Type 1 uses the explicit convergence rule. Type 2 logs wedge fit as a guideline only.\n\n#### Arithmetic checks   /   SYNTHETIC\n\nAt t=0,1,2,3,4 use prices 100,110,105,125,117. K1 slope is 2.5. At t3 its base is 107.5 and parallel 115, so 125 exceeds the target by 10. K2 slope is 7.5, parallel at t4 is 120, giving a miss of -3. K3 and K4 share slope 6, placing their t5 targets at 137 and 134 respectively. These targets are eligible for forecasts only after anchor confirmation.\n\nWith P0=100, PA=120, PB=104, PC=116 at integer steps, K5 yields 108 at t4. K6 yields 112 at t5. These are separate lines and can be known earlier than a fitted BD side. Reject any test that uses D to predict D.",
+    "D6": "### D6 | Transparent evidence ranking\n\nMandatory compliance is a gate. A rejected candidate receives findings and no score. Evidence scores are sortable diagnostics on a 0-100 scale, with no probability interpretation.\n\n#### Scoring inputs   /   proposed weights\n\nCompleteness 20 uses verified required slots divided by expected slots. Fibonacci 15 averages the best fit per independent eligible, realized reference. Channel 10 averages containment of applicable constructions or target proximity using D3 with line price substituted. Count each method family once. Swing quality 10 averages min(1,leg distance/(2*frozen minimum leg size)). Use a nonzero floor.\n\nAlignment 15 averages compatible links using 1 for aligned, 0.5 for partial and 0 for conflict. Price structure 10 takes the mean of applicable, explicitly computable soft checks such as alternating families, peer similarity min(L1,L5)/max(L1,L5) and a strongest-third speed flag. Do not score an undefined description. Maturity 10 uses confirmed boundary count over expected boundary count. Quality 10 uses clean expected open-session bars divided by expected bars. Severe faults already block the result.\n\n#### Missing evidence and ties\n\nLet w_i be the weights above, a_i=1 when a family is applicable, k_i=1 when also measured and x_i its feature in [0,1]. Compute coverage=sum(w_i*k_i)/sum(w_i*a_i). Compute observed=100*sum(w_i*k_i*x_i)/sum(w_i*k_i). Ranking score=observed*coverage. Missing applicable data contributes no earned points. True inapplicability is explicit. No denominator means no score. Freeze applicability per family and stage to prevent selective omission.\n\nRank comparable profile, timeframe, degree and stage cohorts separately. Sort by descending unrounded score, coverage, number of confirmed boundaries, then stable ID ascending. Keep one representative per geometry and expose related labels. A trial dominance rule requires coverage >=0.80, score >=75, margin >=10 over the next distinct path if present, and a complete search. Else display alternatives without a dominance claim. A single weak candidate remains weak. All thresholds are E, subject to held-out validation.\n\n> Example    If all weights apply and channel evidence alone is absent, coverage is 0.90. Observed fit of 80 ranks at 72. A hard failure still yields no score even with perfect remaining evidence."
+  },
+  "gates": {
+    "ORIGIN2": {
+      "id": "ORIGIN2",
+      "predicate": "L2<=L1 and min_q_of_leg2>=0",
+      "meaning": "Equality at origin allowed by beyond wording. Check full path.",
+      "classification": "H"
+    },
+    "NS3": {
+      "id": "NS3",
+      "predicate": "L3>=min(L1,L5)",
+      "meaning": "Reject a uniquely shortest third. Tie policy is E. Diagonal comparison set is interpreted as 1,3,5.",
+      "classification": "H"
+    },
+    "CLEAR4": {
+      "id": "CLEAR4",
+      "predicate": "intersection(range1,range4) is empty",
+      "meaning": "Closed path intervals. Touch is a boundary dispute, no strict pass. For an ordinary impulse or failure in role 1/A with penetration, record possible exception as disputed. No exception within a third, in extensions or M01.",
+      "classification": "H"
+    },
+    "BEYOND5": {
+      "id": "BEYOND5",
+      "predicate": "q5>q3",
+      "meaning": "End, not an earlier wick in 5.",
+      "classification": "H"
+    },
+    "NOTBEYOND5": {
+      "id": "NOTBEYOND5",
+      "predicate": "q5<=q3",
+      "meaning": "No positive allowance for a slight excess.",
+      "classification": "H"
+    },
+    "EXPAND1": {
+      "id": "EXPAND1",
+      "predicate": "expanded(1) and leaves in [9,13,17]",
+      "meaning": "Check five-to-nine expansion and magnitude evidence.",
+      "classification": "P"
+    },
+    "EXPAND3": {
+      "id": "EXPAND3",
+      "predicate": "expanded(3) and leaves in [9,13,17]",
+      "meaning": "Expand designated third, validate inner five.",
+      "classification": "P"
+    },
+    "EXPAND5": {
+      "id": "EXPAND5",
+      "predicate": "expanded(5) and leaves in [9,13,17]",
+      "meaning": "Expand designated fifth, validate inner five.",
+      "classification": "P"
+    },
+    "OVER14": {
+      "id": "OVER14",
+      "predicate": "width(intersection(range1,range4))>0",
+      "meaning": "Point contact alone disputed. Use leg ranges, not only endpoints.",
+      "classification": "H"
+    },
+    "HOLD2": {
+      "id": "HOLD2",
+      "predicate": "min_q_of_leg4>=q2",
+      "meaning": "No excursion beyond start of leg 3. See expanding conflict.",
+      "classification": "H"
+    },
+    "LONG1": {
+      "id": "LONG1",
+      "predicate": "L1>=max(L2,L3,L4,L5)",
+      "meaning": "Literal all-five reading. If any extreme tie or alternative comparison changes result, flag sensitivity.",
+      "classification": "H"
+    },
+    "SHORT5": {
+      "id": "SHORT5",
+      "predicate": "L5<=min(L1,L2,L3,L4)",
+      "meaning": "Use all five for extremes. Tie is reviewed.",
+      "classification": "H"
+    },
+    "SHORT1": {
+      "id": "SHORT1",
+      "predicate": "L1<=min(L2,L3,L4,L5)",
+      "meaning": "Expanding only.",
+      "classification": "H"
+    },
+    "LONG5": {
+      "id": "LONG5",
+      "predicate": "L5>=max(L1,L2,L3,L4)",
+      "meaning": "Expanding only.",
+      "classification": "H"
+    },
+    "CONVERGE": {
+      "id": "CONVERGE",
+      "predicate": "width13_24(t2)>width13_24(t5)>0",
+      "meaning": "Oriented gap in normalized space. Anchors are E. Do not require touching at 5.",
+      "classification": "H"
+    },
+    "ROLE12": {
+      "id": "ROLE12",
+      "predicate": "role in [1,A]",
+      "meaning": "Observed terminal variant disputed.",
+      "classification": "H"
+    },
+    "ROLE5C": {
+      "id": "ROLE5C",
+      "predicate": "role in [5,C]",
+      "meaning": "Fifth inside 3 disfavoured only.",
+      "classification": "H"
+    },
+    "BMAX": {
+      "id": "BMAX",
+      "predicate": "1000*LB<=618*LA",
+      "meaning": "Use exact integer products. Applies to M03 by interpretation.",
+      "classification": "H"
+    },
+    "CBEYOND": {
+      "id": "CBEYOND",
+      "predicate": "qC>qA",
+      "meaning": "Strict progress.",
+      "classification": "H"
+    },
+    "LINK": {
+      "id": "LINK",
+      "predicate": "component_tree_valid and corrective_connectors",
+      "meaning": "Verify all named distinct connector roles.",
+      "classification": "H"
+    },
+    "BMIN": {
+      "id": "BMIN",
+      "predicate": "1000*LB>618*LA",
+      "meaning": "Strict depth. No imposed upper bound.",
+      "classification": "H"
+    },
+    "BORIGIN": {
+      "id": "BORIGIN",
+      "predicate": "qB<0",
+      "meaning": "Beyond the preceding start. Require correct start anchor.",
+      "classification": "H"
+    },
+    "TRI": {
+      "id": "TRI",
+      "predicate": "role in [B,X,4]",
+      "meaning": "Never 2 or A. Compound terminal placement conflicts with literal list.",
+      "classification": "H"
+    },
+    "ELEC": {
+      "id": "ELEC",
+      "predicate": "LE<=LC",
+      "meaning": "Contracting subtype only, p34.",
+      "classification": "H"
+    },
+    "ELON": {
+      "id": "ELON",
+      "predicate": "qB<0",
+      "meaning": "Elongated B operationalized from picture and wording. Record alternative if B does not exceed origin.",
+      "classification": "P"
+    },
+    "CMAX": {
+      "id": "CMAX",
+      "predicate": "LC<=LB",
+      "meaning": "p22 limit, inherited by reference in M05.",
+      "classification": "H"
+    },
+    "C60A": {
+      "id": "C60A",
+      "predicate": "5*LC>3*LA",
+      "meaning": "Strict, Classic p22.",
+      "classification": "H"
+    },
+    "SHORTC": {
+      "id": "SHORTC",
+      "predicate": "record LC/LA and LC/LB and territory",
+      "meaning": "Very short has no cutoff. Default unresolved. Preserve competing extension.",
+      "classification": "Q"
+    },
+    "BRIDGE": {
+      "id": "BRIDGE",
+      "predicate": "slot in [X1,X2] and parent_has_flanks",
+      "meaning": "Use a role wrapper over a correction. A partially observed flank stays pending.",
+      "classification": "H"
+    },
+    "DEEP4": {
+      "id": "DEEP4",
+      "predicate": "515*L3<=1000*L4<=620*L3",
+      "meaning": "Inclusive v1, report exact edges. Division by leg 3 is interpretation.",
+      "classification": "P"
+    },
+    "NOT3": {
+      "id": "NOT3",
+      "predicate": "role!=3",
+      "meaning": "Unknown enclosing role is pending.",
+      "classification": "H"
+    },
+    "BDEEP": {
+      "id": "BDEEP",
+      "predicate": "1000*LB>618*LA",
+      "meaning": "Distinctive subset. Permission alone does not force this split in the text.",
+      "classification": "P"
+    },
+    "CSHORTA": {
+      "id": "CSHORTA",
+      "predicate": "LC<LA",
+      "meaning": "Failure description.",
+      "classification": "H"
+    },
+    "CNOTBEYOND": {
+      "id": "CNOTBEYOND",
+      "predicate": "qC<=qA",
+      "meaning": "Allow arrival, forbid passage.",
+      "classification": "H"
+    },
+    "CBEFORE": {
+      "id": "CBEFORE",
+      "predicate": "qC<qA",
+      "meaning": "Strict failure to reach.",
+      "classification": "H"
+    },
+    "CSHORTB": {
+      "id": "CSHORTB",
+      "predicate": "LC<LB",
+      "meaning": "Redundant check catches direction bugs.",
+      "classification": "H"
+    },
+    "MOD60": {
+      "id": "MOD60",
+      "predicate": "report 5*LC>3*LA and 5*LC>3*LB separately",
+      "meaning": "No automatic selection. Retain qualitative shortness review as for C20.",
+      "classification": "Q"
+    },
+    "UP": {
+      "id": "UP",
+      "predicate": "mid_slope>eps_slope",
+      "meaning": "Raw price per bar. Require shrinking positive width as subtype geometry.",
+      "classification": "P"
+    },
+    "DOWN": {
+      "id": "DOWN",
+      "predicate": "mid_slope< -eps_slope",
+      "meaning": "Raw price per bar. Require shrinking positive width as subtype geometry.",
+      "classification": "P"
+    }
+  },
+  "patterns": {
+    "C01": {
+      "id": "C01",
+      "name": "Impulse",
+      "pages": "10-11,36-37",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "ORIGIN2",
+        "NS3",
+        "CLEAR4",
+        "BEYOND5"
+      ],
+      "context": "Waves 1,3,5 and A,C. A correction can contain the latter. Similar motive lengths, strongest third unless fifth extends, different corrections in 2 and 4.",
+      "ambiguity": "Ordinary rule forbids overlap. Occasional 1/A exceptions are undefined. Intrawave 3 is strict. Separate diagonal, truncation and extension branches.",
+      "synthetic_path": [
+        100,
+        110,
+        105,
+        125,
+        117,
+        132
+      ],
+      "test_notes": "4=109 fails CLEAR4 in parent 3. At 5=125 fail BEYOND5.",
+      "evidence": "F01-F05 K1-K4",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        10,
+        11,
+        36,
+        37
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C02": {
+      "id": "C02",
+      "name": "Extension 1",
+      "pages": "11-12",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "ORIGIN2",
+        "NS3",
+        "CLEAR4",
+        "BEYOND5",
+        "EXPAND1"
+      ],
+      "context": "An unusually long first leg with visible subdivisions. Typical roles 1,3,5,A,C. Other two motive legs tend toward equality. Acceleration supports the label.",
+      "ambiguity": "Five listed on p11 versus nine minimum on p12. Use five outer legs and 9,13,17 expanded leaves. Length alone is insufficient.",
+      "synthetic_path": [
+        100,
+        130,
+        120,
+        140,
+        135,
+        151
+      ],
+      "test_notes": "Supply a five-leg child in 1. Without it, unresolved. At 4=128 fail CLEAR4.",
+      "evidence": "F01-F05 K1-K4",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        11,
+        12
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C03": {
+      "id": "C03",
+      "name": "Extension 3",
+      "pages": "11-12,39",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "ORIGIN2",
+        "NS3",
+        "CLEAR4",
+        "BEYOND5",
+        "EXPAND3"
+      ],
+      "context": "Third extends most often. Check initial 1,2 pairs inside 3. First and fifth may match. Same roles as C02.",
+      "ambiguity": "The chart can resemble a double zigzag or running flat. A deep pullback in a nested 1,2 is not automatically outer 4.",
+      "synthetic_path": [
+        100,
+        110,
+        105,
+        145,
+        135,
+        150
+      ],
+      "test_notes": "Supply expansion in 3. Moving the expansion to 5 fails this subtype if 3 is known to be unexpanded.",
+      "evidence": "F01-F05 K1-K4 K7",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        11,
+        12,
+        39
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C04": {
+      "id": "C04",
+      "name": "Extension 5",
+      "pages": "11-12,29,33",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "ORIGIN2",
+        "NS3",
+        "CLEAR4",
+        "BEYOND5",
+        "EXPAND5"
+      ],
+      "context": "Fifth subdivides. Roles as C02. Highest acceleration can shift to 5. A channel overshoot is possible.",
+      "ambiguity": "A late breakout alone cannot distinguish an extension from a normal impulse. No fixed extension multiple is given.",
+      "synthetic_path": [
+        100,
+        110,
+        106,
+        122,
+        116,
+        150
+      ],
+      "test_notes": "Expand 5. Set 3=115 and 4=112 to make 3 uniquely shortest, reject.",
+      "evidence": "F01-F05 K1-K4",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        11,
+        12,
+        29,
+        33
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C05": {
+      "id": "C05",
+      "name": "Diagonal type 1",
+      "pages": "12-13",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "R",
+        "R",
+        "R",
+        "R",
+        "R"
+      ],
+      "tests": [
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "LONG1",
+        "SHORT5",
+        "CONVERGE"
+      ],
+      "context": "Terminal 5 or C, occasionally 1. Convergence is explicit. Alternating corrections and a sharp subsequent reversal are tendencies. More common intraday per author.",
+      "ambiguity": "Compare type 2 by child grammar and triangle by role. Length comparison set and wedge anchors need conventions. No independent fifth breakout clause.",
+      "synthetic_path": [
+        100,
+        120,
+        106,
+        123,
+        110,
+        121
+      ],
+      "test_notes": "An impulsive third or parallel boundaries fail.",
+      "evidence": "F05 K8",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        12,
+        13
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C06": {
+      "id": "C06",
+      "name": "Diagonal type 2",
+      "pages": "13-14",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "LONG1",
+        "SHORT5",
+        "ROLE12"
+      ],
+      "context": "Starts in 1 or A. Corrections 2 and 4 may alternate. Reversal less characteristic here. Diagram suggests a wedge.",
+      "ambiguity": "Observed in 5 or C but placement section limits it to 1/A. Keep terminal observation disputed. Convergence is absent from its rule list. Compare C05 and C01.",
+      "synthetic_path": [
+        100,
+        120,
+        106,
+        123,
+        110,
+        121
+      ],
+      "test_notes": "A corrective third fails. Parent 5 cannot pass strict placement.",
+      "evidence": "F01 F03 K8",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        13,
+        14
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C07": {
+      "id": "C07",
+      "name": "Failure / truncated fifth",
+      "pages": "14-15",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "ORIGIN2",
+        "NS3",
+        "CLEAR4",
+        "NOTBEYOND5",
+        "ROLE5C"
+      ],
+      "context": "Only 5 or C. Fifth of a third is disfavoured. Strong 3, alternating corrections and later weakness are context. Impulsive parent supplies the child interpretation.",
+      "ambiguity": "Picture suggests 1/A? and prose permits slight excess. Rule list requires no excess. Track a near miss separately from a failure or diagonal.",
+      "synthetic_path": [
+        100,
+        110,
+        105,
+        125,
+        117,
+        123
+      ],
+      "test_notes": "Parent C passes, parent 1 fails, 5=126 fails this subtype. Equality at 125 passes.",
+      "evidence": "F01-F05 K1-K4",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        14,
+        15
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C08": {
+      "id": "C08",
+      "name": "Zigzag",
+      "pages": "15-16",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "BMAX",
+        "CBEYOND"
+      ],
+      "context": "Sharp correction. Common in A,X,2 or B of a flat, triangle legs and sometimes 4. C usually at least as long as A.",
+      "ambiguity": "First-part language conflicts with repeated zigzags and component roles. Do not ban Y/Z. Compare impulse prefix, flat and M02.",
+      "synthetic_path": [
+        100,
+        120,
+        110,
+        130
+      ],
+      "test_notes": "B=107 fails cap. C=120 fails continuation. With A=1100 and B=482 cap equality passes if C=1200.",
+      "evidence": "FA-FC K1",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        15,
+        16
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C09": {
+      "id": "C09",
+      "name": "Double zigzag",
+      "pages": "9-10,16-17,31",
+      "labels": [
+        "W",
+        "X",
+        "Y"
+      ],
+      "children": [
+        "ZZ",
+        "X",
+        "ZZ"
+      ],
+      "tests": [
+        "LINK"
+      ],
+      "context": "Two lower-degree zigzags plus a corrective connector. Seven flattened swings (eight pivots), ABC X ABC, 5-3-5-3-5-3-5 at this resolution. Often fits a channel.",
+      "ambiguity": "Same placement cues as zigzag. Distinguish an extended impulse by its internals and third-leg breakout. The connector may itself be complex.",
+      "synthetic_path": [
+        100,
+        120,
+        112,
+        135
+      ],
+      "test_notes": "W and Y must both pass C08. Replace Y with flat to fail C09 while retaining C16.",
+      "evidence": "FA-FC FX K7",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        9,
+        10,
+        16,
+        17,
+        31
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C10": {
+      "id": "C10",
+      "name": "Triple zigzag",
+      "pages": "9-10,16-17",
+      "labels": [
+        "W",
+        "X1",
+        "Y",
+        "X2",
+        "Z"
+      ],
+      "children": [
+        "ZZ",
+        "X",
+        "ZZ",
+        "X",
+        "ZZ"
+      ],
+      "tests": [
+        "LINK"
+      ],
+      "context": "Three lower-degree zigzags. Eleven swings (twelve pivots) in ABC X ABC X ABC, compressed to five. Rare because of repeated structures.",
+      "ambiguity": "Do not confuse this with three flats or a mixed WXYXZ. No unique new price ratio appears.",
+      "synthetic_path": [
+        100,
+        120,
+        112,
+        135,
+        125,
+        150
+      ],
+      "test_notes": "Reject missing second connector or a non-zigzag Z. Unobserved X2 is pending.",
+      "evidence": "FA-FC FX",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        9,
+        10,
+        16,
+        17
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C11": {
+      "id": "C11",
+      "name": "Flat",
+      "pages": "17-18",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "R",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "BMIN"
+      ],
+      "context": "Sideways. Usually B,4,2. A and B often zigzags. B near full retracement. C typically avoids exceeding A end yet often at least A in length.",
+      "ambiguity": "Both C tendencies can conflict. Drawings show slight overshoots. Keep them soft. Compare expanded, running and failed flats.",
+      "synthetic_path": [
+        100,
+        120,
+        100,
+        120
+      ],
+      "test_notes": "B=109 fails depth. An impulsive A fails. C=121 alone gives a warning, not a hard veto.",
+      "evidence": "FA-FC",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        17,
+        18
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C12": {
+      "id": "C12",
+      "name": "Expanded / irregular flat",
+      "pages": "18-19,37",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "R",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "BORIGIN"
+      ],
+      "context": "B passes the previous impulse end. Typical 2,4,B,X. Long C common. Shorter C in 2 is associated with stronger following 3. B strength may precede extended 5.",
+      "ambiguity": "Page 19 says five but prints 3-3-5. Page 18 and p37 support three top legs. No compulsory C overshoot stated. C20 may compete.",
+      "synthetic_path": [
+        100,
+        120,
+        92,
+        125
+      ],
+      "test_notes": "B=100 fails strict excess. C corrective fails even if Fibonacci evidence is strong.",
+      "evidence": "FA-FC",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        18,
+        19,
+        37
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C13": {
+      "id": "C13",
+      "name": "Contracting triangle",
+      "pages": "19-20,30,33-34",
+      "labels": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "children": [
+        "R",
+        "R",
+        "R",
+        "R",
+        "R"
+      ],
+      "tests": [
+        "TRI",
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "LONG1",
+        "SHORT5",
+        "ELEC"
+      ],
+      "context": "Five corrections. A longest and E shortest. Converging sides and alternation usual. Only B,X,4. E may miss its trendline.",
+      "ambiguity": "Numbered diagonal language appears in the triangle list. A-E map to 1-5. Interior role at the end of a combination needs separate review.",
+      "synthetic_path": [
+        100,
+        120,
+        104,
+        116,
+        107,
+        113
+      ],
+      "test_notes": "Parent B passes. Parent 2 fails. E=121 fails E<=C and shortest. Compare M06 and M07.",
+      "evidence": "FC-FE K5 K6",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        19,
+        20,
+        30,
+        33,
+        34
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C14": {
+      "id": "C14",
+      "name": "Expanding triangle",
+      "pages": "19-20",
+      "labels": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "children": [
+        "R",
+        "R",
+        "R",
+        "R",
+        "R"
+      ],
+      "tests": [
+        "TRI",
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "SHORT1",
+        "LONG5"
+      ],
+      "context": "A shortest and E longest. The drawing broadens. Retain a separate drawing check for D crossing B and widening lines.",
+      "ambiguity": "The expanding drawing conflicts with HOLD2. Flag a drawing-only match as disputed. If all legs strictly grow, D necessarily exceeds B. Never invert the text silently.",
+      "synthetic_path": [
+        100,
+        108,
+        98,
+        112,
+        96,
+        115
+      ],
+      "test_notes": "Drawing case is disputed because D=96 passes beyond B=98. Set D=99 and E=115 for a text-compatible example.",
+      "evidence": "K5 K6",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        19,
+        20
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "DISPUTED_DRAWING_FAIL_HOLD2",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C15": {
+      "id": "C15",
+      "name": "Running triangle",
+      "pages": "19-20",
+      "labels": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "children": [
+        "R",
+        "R",
+        "R",
+        "R",
+        "R"
+      ],
+      "tests": [
+        "TRI",
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "BORIGIN"
+      ],
+      "context": "B passes the origin of A. A modifier on a corrective triangle. Record contraction or expansion independently where demonstrable.",
+      "ambiguity": "B>A conflicts with A longest for contraction. No separate length hierarchy specified. Keep modifier-only result conditional when a base is unproven.",
+      "synthetic_path": [
+        100,
+        120,
+        96,
+        114,
+        101,
+        110
+      ],
+      "test_notes": "B=100 fails strict excess. Example matches modifier, cannot validate C13. Do not force a base.",
+      "evidence": "K5 K6",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        19,
+        20
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "CONDITIONAL_MODIFIER_ONLY",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C16": {
+      "id": "C16",
+      "name": "Combination WXY",
+      "pages": "20-21,23",
+      "labels": [
+        "W",
+        "X",
+        "Y"
+      ],
+      "children": [
+        "R",
+        "X",
+        "R"
+      ],
+      "tests": [
+        "LINK"
+      ],
+      "context": "Two components separated by a corrective X. Prefer alternation and a final triangle. Frequent B,X,4, less A, rare 2. Example prose gives zigzag, X, flat.",
+      "ambiguity": "Diagram shows W zigzag, X flat, Y triangle. Printed expansion adds an X and a flat before the triangle. Do not splice them. Compare C09 and C18.",
+      "synthetic_path": [
+        100,
+        120,
+        108,
+        126
+      ],
+      "test_notes": "W zigzag, X zigzag, Y flat can pass. An impulsive X fails. Diagram needs the triangle-role policy.",
+      "evidence": "FX plus child evidence",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        20,
+        21,
+        23
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C17": {
+      "id": "C17",
+      "name": "Combination WXYXZ",
+      "pages": "9,17,20-21,23",
+      "labels": [
+        "W",
+        "X1",
+        "Y",
+        "X2",
+        "Z"
+      ],
+      "children": [
+        "R",
+        "X",
+        "R",
+        "X",
+        "R"
+      ],
+      "tests": [
+        "LINK"
+      ],
+      "context": "Three corrections with two connectors. Apply each component rule. Alternation and terminal triangle placement are usual. Context as C16.",
+      "ambiguity": "Distinguish triple zigzag and triple three by component type. No extra connector can be inferred from an incomplete example.",
+      "synthetic_path": [
+        100,
+        120,
+        108,
+        126,
+        116,
+        134
+      ],
+      "test_notes": "Zigzag, X, flat, X, zigzag can pass. Remove X2 and fail a claimed complete five-leg combination.",
+      "evidence": "FX plus child evidence",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        9,
+        17,
+        20,
+        21,
+        23
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C18": {
+      "id": "C18",
+      "name": "Double three",
+      "pages": "21,23",
+      "labels": [
+        "W",
+        "X",
+        "Y"
+      ],
+      "children": [
+        "FL",
+        "X",
+        "FL"
+      ],
+      "tests": [
+        "LINK"
+      ],
+      "context": "Two flats separated by a corrective X. Reuse C11 and C21. Context as C16.",
+      "ambiguity": "Flat family membership is unspecified. Use regular flats for this named form. Other mixes retain C16.",
+      "synthetic_path": [
+        100,
+        120,
+        108,
+        126
+      ],
+      "test_notes": "Two C11 components pass. Change W to C08 and reject only this subtype.",
+      "evidence": "FB FC FX",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        21,
+        23
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C19": {
+      "id": "C19",
+      "name": "Triple three",
+      "pages": "21,23",
+      "labels": [
+        "W",
+        "X1",
+        "Y",
+        "X2",
+        "Z"
+      ],
+      "children": [
+        "FL",
+        "X",
+        "FL",
+        "X",
+        "FL"
+      ],
+      "tests": [
+        "LINK"
+      ],
+      "context": "Three flats separated by two corrective connectors. Placement as C16.",
+      "ambiguity": "Repetition weakens the general alternation cue. Do not reject an explicitly named example for this reason. Compare C10.",
+      "synthetic_path": [
+        100,
+        120,
+        108,
+        126,
+        116,
+        134
+      ],
+      "test_notes": "Three C11 components pass. An impulse instead of X2 fails the whole structure.",
+      "evidence": "FB FC FX",
+      "boundary_count": 6,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        21,
+        23
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C20": {
+      "id": "C20",
+      "name": "Running flat · Classic",
+      "pages": "22-23",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "R",
+        "R3",
+        "I5"
+      ],
+      "tests": [
+        "ELON",
+        "CMAX",
+        "C60A",
+        "SHORTC"
+      ],
+      "context": "Elongated B in three and very short C in five. Often 2 or B. B clarity distinguishes an alternative series of nested 1,2 pairs.",
+      "ambiguity": "Theory favours C outside A territory. Software wording resists that and drawing enters A. A clear threshold for very short is missing. Remain disputed on unresolved conditions.",
+      "synthetic_path": [
+        100,
+        120,
+        80,
+        93
+      ],
+      "test_notes": "C=93 gives 13/20 and 13/40, outside A territory. C=92 fails strict 60%. C=121 fails B cap.",
+      "evidence": "FB FC",
+      "boundary_count": 4,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        22,
+        23
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "DISPUTED_SHORTC",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "C21": {
+      "id": "C21",
+      "name": "X connector",
+      "pages": "16-17,21,23,34",
+      "labels": [
+        "X"
+      ],
+      "children": [
+        "R"
+      ],
+      "tests": [
+        "BRIDGE"
+      ],
+      "context": "One connector leg between corrections. Can be a zigzag, double zigzag, flat, expanded flat, combination or triangle. Verify actual inner form.",
+      "ambiguity": "Two outer endpoints, variable inner pivots. No standalone speculative X. No universal numerical maximum supplied. Distinguish B by parent position.",
+      "synthetic_path": [
+        120,
+        110
+      ],
+      "test_notes": "Valid corrective connector between W and Y with W starting at 100. An impulsive connector or lone X fails the role.",
+      "evidence": "FX",
+      "boundary_count": 2,
+      "profile": "CLASSIC_PROFILE",
+      "source_pages": [
+        16,
+        17,
+        21,
+        23,
+        34
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M01": {
+      "id": "M01",
+      "name": "Impulse 2",
+      "pages": "23-24",
+      "labels": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "ORIGIN2",
+        "NS3",
+        "CLEAR4",
+        "BEYOND5",
+        "DEEP4",
+        "NOT3"
+      ],
+      "context": "Modified impulse. Fourth often zigzag. Typical 1,A,C. Never 3. Page 23 figure also shows 5. Copy ordinary child grammar explicitly.",
+      "ambiguity": "Normal software cap 51.5%, not a universal Classic rule. Test 51.5-62% of 3. Boundary ownership and denominator are engineering conventions.",
+      "synthetic_path": [
+        100,
+        110,
+        105,
+        135,
+        117,
+        145
+      ],
+      "test_notes": "Parent 1 passes at 60%. Parent 3 fails. At 4=116 fail 62% ceiling. Compare C01 without changing it.",
+      "evidence": "F01-F05 K1-K4",
+      "boundary_count": 6,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        23,
+        24
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M02": {
+      "id": "M02",
+      "name": "ZigzagFlat",
+      "pages": "24-25",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "BDEEP",
+        "CBEYOND"
+      ],
+      "context": "Zigzag with B allowed deeper than 61.8% of A. Retain the zigzag C test, role hints and geometry.",
+      "ambiguity": "Use the distinctive deep segment for this subtype. The source gives no replacement upper limit. A corrective A suggests flat instead.",
+      "synthetic_path": [
+        100,
+        120,
+        105,
+        130
+      ],
+      "test_notes": "B=110 fails subtype split. C=120 fails. No Classic validator may accept the deep B as C08.",
+      "evidence": "FA-FC K1",
+      "boundary_count": 4,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        24,
+        25
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M03": {
+      "id": "M03",
+      "name": "Running zigzag",
+      "pages": "25",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "I",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "BMAX",
+        "CSHORTA",
+        "CNOTBEYOND"
+      ],
+      "context": "Failure in C of 2,B,X or C/E of 4. C shorter than A and does not pass A. The failure suggests strength in the enclosing trend.",
+      "ambiguity": "Inheritance of zigzag B limit follows the reference to other rules, flag it as interpretive. Drawing allows an endpoint near equality. Compare M04.",
+      "synthetic_path": [
+        100,
+        120,
+        110,
+        117
+      ],
+      "test_notes": "C=120 still passes the endpoint and length. C=121 fails. Child A corrective rules out this subtype.",
+      "evidence": "FA-FC K1",
+      "boundary_count": 4,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        25
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M04": {
+      "id": "M04",
+      "name": "Failed flat",
+      "pages": "26",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "R",
+        "R",
+        "I"
+      ],
+      "tests": [
+        "BMIN",
+        "CBEFORE",
+        "CSHORTB"
+      ],
+      "context": "Copy flat conditions except C must stop short of A and be shorter than B. Prefer B,4,2 context.",
+      "ambiguity": "Regular flat can overlap this classification. Keep related labels in one geometry family. Distinguish M03 by A internals.",
+      "synthetic_path": [
+        100,
+        120,
+        100,
+        114
+      ],
+      "test_notes": "C=120 fails strict nonarrival. B=111 fails depth. Thin data on A cannot decide flat versus zigzag.",
+      "evidence": "FA-FC",
+      "boundary_count": 4,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        26
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M05": {
+      "id": "M05",
+      "name": "Running flat · Modern",
+      "pages": "26-27,22",
+      "labels": [
+        "A",
+        "B",
+        "C"
+      ],
+      "children": [
+        "R",
+        "R3",
+        "I5"
+      ],
+      "tests": [
+        "ELON",
+        "CMAX",
+        "CBEFORE",
+        "MOD60"
+      ],
+      "context": "Elongated B, C fails to reach A end. A retracement above 60% favours the named variation. Test short C as a separately logged inherited description.",
+      "ambiguity": "The reference leg for 60% is missing and Classic already says over 60% of A. Keep A and B readings separate. Never auto-fallback to Classic.",
+      "synthetic_path": [
+        100,
+        120,
+        85,
+        102
+      ],
+      "test_notes": "17/20 passes A, 17/35 fails B. Disputed. At C=120 reject strict endpoint. At C=108 both ratios pass. Still check qualitative C.",
+      "evidence": "FB FC",
+      "boundary_count": 4,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        26,
+        27,
+        22
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "DISPUTED_MOD60",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M06": {
+      "id": "M06",
+      "name": "Ascending triangle",
+      "pages": "20,27",
+      "labels": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "children": [
+        "R",
+        "R",
+        "R",
+        "R",
+        "R"
+      ],
+      "tests": [
+        "TRI",
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "LONG1",
+        "SHORT5",
+        "ELEC",
+        "UP"
+      ],
+      "context": "Contracting template with rising slope. Five corrective legs. B,X,4. Alternation preferred.",
+      "ambiguity": "The source does not identify a specific boundary or axis. Use the signed price midline slope as an explicit engineering classifier. Compare M07.",
+      "synthetic_path": [
+        100,
+        120,
+        104,
+        118,
+        111,
+        116
+      ],
+      "test_notes": "Equal time steps give AC slope -1 and BD slope 3.5. Midline +1.25. A level midline fails the subtype.",
+      "evidence": "FC-FE K5 K6",
+      "boundary_count": 6,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        20,
+        27
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    },
+    "M07": {
+      "id": "M07",
+      "name": "Descending triangle",
+      "pages": "20,27",
+      "labels": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E"
+      ],
+      "children": [
+        "R",
+        "R",
+        "R",
+        "R",
+        "R"
+      ],
+      "tests": [
+        "TRI",
+        "OVER14",
+        "HOLD2",
+        "NS3",
+        "LONG1",
+        "SHORT5",
+        "ELEC",
+        "DOWN"
+      ],
+      "context": "Contracting template with a falling axis. Preserve physical price sign even when normalizing the first leg.",
+      "ambiguity": "Do not infer a mandatory horizontal boundary. Opposite slope selects M06. Keep general contracting and subtype evidence linked.",
+      "synthetic_path": [
+        100,
+        80,
+        96,
+        82,
+        89,
+        84
+      ],
+      "test_notes": "Midline -1.25 per step. Positive slope fails. A parent wave A fails regardless of angle.",
+      "evidence": "FC-FE K5 K6",
+      "boundary_count": 6,
+      "profile": "MODERN_PROFILE",
+      "source_pages": [
+        20,
+        27
+      ],
+      "synthetic": true,
+      "synthetic_expected_outer": "PASS_GIVEN_REQUIRED_CONTEXT_AND_CHILDREN",
+      "direction_signs_relative_to_first": [
+        1,
+        -1,
+        1,
+        -1,
+        1
+      ],
+      "negative_test_required": true
+    }
+  },
+  "measurements": {
+    "F00": {
+      "id": "F00",
+      "pages": "31-32",
+      "target": "General proportions",
+      "reference": "reference start to end",
+      "origin": "next origin",
+      "direction": "context",
+      "ratios": [
+        "0.236",
+        "0.382",
+        "0.618",
+        "1",
+        "1.618",
+        "2.618"
+      ],
+      "note": "Sequence 1,2,3,5,8,13,21,34,55,89,144. Adjacent ratio tends to phi, inverse about 0.618. Five plus three gives eight. Never score every possible pairing.",
+      "source_pages": [
+        31,
+        32
+      ],
+      "classification": "G"
+    },
+    "F01": {
+      "id": "F01",
+      "pages": "32",
+      "target": "Wave 1",
+      "reference": "previous correction start to finish",
+      "origin": "P0",
+      "direction": "s",
+      "ratios": [
+        "0.382",
+        "0.618"
+      ],
+      "note": "Compare prior B base separately. Missing prior leg means no target.",
+      "source_pages": [
+        32
+      ],
+      "classification": "G"
+    },
+    "F02": {
+      "id": "F02",
+      "pages": "32",
+      "target": "Wave 2",
+      "reference": "P0 to P1",
+      "origin": "P1",
+      "direction": "-s",
+      "ratios": [
+        "0.382",
+        "0.5",
+        "0.618"
+      ],
+      "note": "At least 38.2%, often 61.8% or more. Flag >76% only. Look near inner 4 or more often 2 of wave 1.",
+      "source_pages": [
+        32
+      ],
+      "classification": "G"
+    },
+    "F03": {
+      "id": "F03",
+      "pages": "32",
+      "target": "Wave 3",
+      "reference": "P0 to P1",
+      "origin": "P2",
+      "direction": "s",
+      "ratios": [
+        "1",
+        "1.618",
+        "1.61",
+        "2.61"
+      ],
+      "note": "At least equality except triangle conflicts with a weaker shortest rule and extension 1. Keep the stated 161% and 261% apart from general 1.618 and 2.618. Longest context.",
+      "source_pages": [
+        32
+      ],
+      "classification": "Q"
+    },
+    "F04": {
+      "id": "F04",
+      "pages": "32-33",
+      "target": "Wave 4",
+      "reference": "P2 to P3",
+      "origin": "P3",
+      "direction": "-s",
+      "ratios": [
+        "0.23",
+        "0.236",
+        "0.382",
+        "0.14"
+      ],
+      "note": "23% floor language, general 23.6%, common 38.2%, strong trend exception 14%. Often shallower than 2. Check inner 4 territory of 3.",
+      "source_pages": [
+        32,
+        33
+      ],
+      "classification": "G"
+    },
+    "F05": {
+      "id": "F05",
+      "pages": "32-33",
+      "target": "Wave 5 vs 1",
+      "reference": "P0 to P1",
+      "origin": "P4",
+      "direction": "s",
+      "ratios": [
+        "1",
+        "0.618"
+      ],
+      "note": "Equality particularly when 3 is longest.",
+      "source_pages": [
+        32,
+        33
+      ],
+      "classification": "G"
+    },
+    "F05b": {
+      "id": "F05b",
+      "pages": "32-33",
+      "target": "Wave 5 vs 3",
+      "reference": "P2 to P3",
+      "origin": "P4",
+      "direction": "s",
+      "ratios": [
+        "1",
+        "0.618"
+      ],
+      "note": "0.618 when 3 longest. Equality follows same-relationships wording.",
+      "source_pages": [
+        32,
+        33
+      ],
+      "classification": "G"
+    },
+    "F05c": {
+      "id": "F05c",
+      "pages": "32-33",
+      "target": "Wave 5 vs net",
+      "reference": "P0 to P3",
+      "origin": "P4",
+      "direction": "s",
+      "ratios": [
+        "0.618"
+      ],
+      "note": "Net interpreted as displacement. Compare L1+L3 only as a separately labelled sensitivity.",
+      "source_pages": [
+        32,
+        33
+      ],
+      "classification": "Q"
+    },
+    "F05d": {
+      "id": "F05d",
+      "pages": "33",
+      "target": "Extended 5 vs 3",
+      "reference": "P2 to P3",
+      "origin": "P4",
+      "direction": "s",
+      "ratios": [
+        "1.618"
+      ],
+      "note": "Use in a fifth-extension hypothesis.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "F05e": {
+      "id": "F05e",
+      "pages": "33",
+      "target": "Extended 5 vs net",
+      "reference": "P0 to P3",
+      "origin": "P4",
+      "direction": "s",
+      "ratios": [
+        "1.618"
+      ],
+      "note": "Same net ambiguity as F05c.",
+      "source_pages": [
+        33
+      ],
+      "classification": "Q"
+    },
+    "FA": {
+      "id": "FA",
+      "pages": "33",
+      "target": "A in triangle, B or 4",
+      "reference": "whole previous impulse 0 to 5",
+      "origin": "P0",
+      "direction": "s",
+      "ratios": [
+        "0.382"
+      ],
+      "note": "Seek prior fourth-wave territory. After a fifth-wave triangle compare its second pivot separately. Triangle identity unresolved.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "FAz": {
+      "id": "FAz",
+      "pages": "33",
+      "target": "A in zigzag",
+      "reference": "prior fifth start to finish",
+      "origin": "P0",
+      "direction": "s",
+      "ratios": [
+        "0.618"
+      ],
+      "note": "Measure previous fifth alone. Ensure reference exists.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "FB": {
+      "id": "FB",
+      "pages": "32-33",
+      "target": "B general",
+      "reference": "P0 to PA",
+      "origin": "PA",
+      "direction": "-s",
+      "ratios": [
+        "0.382",
+        "0.5",
+        "0.618"
+      ],
+      "note": "Generic retracements. Zigzag favours 0.382 or 0.618. Structural cap lives in B.",
+      "source_pages": [
+        32,
+        33
+      ],
+      "classification": "G"
+    },
+    "FBf": {
+      "id": "FBf",
+      "pages": "33",
+      "target": "B in flat",
+      "reference": "P0 to PA",
+      "origin": "PA",
+      "direction": "-s",
+      "ratios": [
+        "1"
+      ],
+      "note": "Approximately equal.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "FBx": {
+      "id": "FBx",
+      "pages": "33",
+      "target": "B in expanded flat",
+      "reference": "P0 to PA",
+      "origin": "PA",
+      "direction": "-s",
+      "ratios": [
+        "1.382"
+      ],
+      "note": "Origin crossing remains separate.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "FC": {
+      "id": "FC",
+      "pages": "32-33",
+      "target": "C general",
+      "reference": "P0 to PA",
+      "origin": "PB",
+      "direction": "s",
+      "ratios": [
+        "0.618",
+        "1",
+        "1.618"
+      ],
+      "note": "Below 61.8% suggests failure. Equality or 161.8% common. Expanded flat favours 1.618.",
+      "source_pages": [
+        32,
+        33
+      ],
+      "classification": "G"
+    },
+    "FCt": {
+      "id": "FCt",
+      "pages": "33",
+      "target": "C contracting",
+      "reference": "P0 to PA",
+      "origin": "PB",
+      "direction": "s",
+      "ratios": [
+        "0.618"
+      ],
+      "note": "Compare to A. No generic failure inference here.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "FD": {
+      "id": "FD",
+      "pages": "33",
+      "target": "D contracting",
+      "reference": "PA to PB",
+      "origin": "PC",
+      "direction": "-s",
+      "ratios": [
+        "0.618"
+      ],
+      "note": "Compare to B.",
+      "source_pages": [
+        33
+      ],
+      "classification": "G"
+    },
+    "FE": {
+      "id": "FE",
+      "pages": "34",
+      "target": "E contracting",
+      "reference": "PB to PC",
+      "origin": "PD",
+      "direction": "s",
+      "ratios": [
+        "0.618"
+      ],
+      "note": "Compare to C. Independent explicit LE<=LC gate.",
+      "source_pages": [
+        34
+      ],
+      "classification": "G"
+    },
+    "FX": {
+      "id": "FX",
+      "pages": "34",
+      "target": "Connector X",
+      "reference": "preceding ABC start to C",
+      "origin": "end of preceding ABC",
+      "direction": "opposite preceding ABC",
+      "ratios": [
+        "0.382",
+        "0.618"
+      ],
+      "note": "Minimum 38.2% language. Flag lower values for review. No universal ratio for arbitrary non-ABC predecessors.",
+      "source_pages": [
+        34
+      ],
+      "classification": "Q"
+    },
+    "FDZ": {
+      "id": "FDZ",
+      "pages": "16-17,31,34",
+      "target": "Double zigzag",
+      "reference": "W and Y local ABC legs",
+      "origin": "local origins",
+      "direction": "local",
+      "ratios": [],
+      "note": "Apply local zigzag projections, FX where eligible and K7. No numeric Y/W multiple in this source.",
+      "source_pages": [
+        16,
+        17,
+        31,
+        34
+      ],
+      "classification": "G"
+    },
+    "FEX": {
+      "id": "FEX",
+      "pages": "42-43",
+      "target": "Dow chart only",
+      "reference": "illustrated prior rise",
+      "origin": "unspecified",
+      "direction": "up",
+      "ratios": [
+        "0.25",
+        "1.62",
+        "2.62"
+      ],
+      "note": "25% is an example return, 1.62 and 2.62 are drawn labels. Exclude from reusable targets.",
+      "source_pages": [
+        42,
+        43
+      ],
+      "classification": "X"
+    }
+  },
+  "channels": [
+    {
+      "id": "K0",
+      "pages": "27",
+      "target": "Grouping",
+      "geometry": "nested channel fits by degree",
+      "use": "Compare whole impulse and ABC with separate inner channels. Triangle sides may be nonparallel. Poor containment suggests another grouping.",
+      "ambiguity": "No exact containment tolerance."
+    },
+    {
+      "id": "K1",
+      "pages": "28",
+      "target": "3 or C",
+      "geometry": "line(0,2) parallel through 1",
+      "use": "After 2 or B, the far line is a minimum objective for 3. Failure to reach or clear it favours C. Base break suggests unfinished 2/B. Strong 3 can exceed it.",
+      "ambiguity": "Use A,B for 1,2. Base is a scenario warning or research stop, not a universal count veto."
+    },
+    {
+      "id": "K2",
+      "pages": "28-29",
+      "target": "4",
+      "geometry": "line(1,3) parallel through 2",
+      "use": "After 3 target the parallel. Modest overshoot common. Large miss can mean 3 still active or a powerful fifth ahead.",
+      "ambiguity": "No numerical definition of slight."
+    },
+    {
+      "id": "K3",
+      "pages": "29",
+      "target": "5 method one",
+      "geometry": "line(2,4) parallel through 3",
+      "use": "After 4 use the far line. Fifth often falls short. Extension or weak 3 can reach it. Momentum and volume may accompany a throw-over.",
+      "ambiguity": "Overshoot alone cannot certify extension."
+    },
+    {
+      "id": "K4",
+      "pages": "29-30",
+      "target": "5 method two",
+      "geometry": "line(2,4) parallel through 1",
+      "use": "When 3 accelerated sharply the alternative line can cut through 3. Evaluate alongside K3.",
+      "ambiguity": "Vertical appearance depends on chart scale. Use normalized speed as a proxy."
+    },
+    {
+      "id": "K5",
+      "pages": "30",
+      "target": "Triangle D",
+      "geometry": "line(0,B)",
+      "use": "Available after B, more informative after C. Project at D decision horizon.",
+      "ambiguity": "A single line has no independent width."
+    },
+    {
+      "id": "K6",
+      "pages": "30",
+      "target": "Triangle E",
+      "geometry": "line(A,C)",
+      "use": "After C project E. A miss or fast temporary overshoot is plausible.",
+      "ambiguity": "Only call an overshoot temporary after re-entry is observed."
+    },
+    {
+      "id": "K7",
+      "pages": "31",
+      "target": "Double zigzag",
+      "geometry": "compare ABC-X-ABC envelope with K1",
+      "use": "Tight fit contrasts with a third-leg escape. Test out-of-anchor points.",
+      "ambiguity": "Anchors not specified. Proposed fit in D is engineering."
+    },
+    {
+      "id": "K8",
+      "pages": "12-14,19-20",
+      "target": "Diagonal and triangle sides",
+      "geometry": "line(1,3) and line(2,4) or AC and BD",
+      "use": "Type 1 must converge. Type 2 shown wedge-like. For corrections compare converging or widening lines.",
+      "ambiguity": "Anchor choice is engineering. K5 uses 0-B, not fitted B-D."
+    }
+  ],
+  "external_references": [
+    {
+      "function": "Python Integration",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5",
+      "id": "R01"
+    },
+    {
+      "function": "initialize",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5initialize_py",
+      "id": "R02"
+    },
+    {
+      "function": "shutdown",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5shutdown_py",
+      "id": "R03"
+    },
+    {
+      "function": "version",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5version_py",
+      "id": "R04"
+    },
+    {
+      "function": "terminal_info",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5terminalinfo_py",
+      "id": "R05"
+    },
+    {
+      "function": "account_info",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5accountinfo_py",
+      "id": "R06"
+    },
+    {
+      "function": "last_error",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5lasterror_py",
+      "id": "R07"
+    },
+    {
+      "function": "symbols_get",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5symbolsget_py",
+      "id": "R08"
+    },
+    {
+      "function": "symbol_info",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5symbolinfo_py",
+      "id": "R09"
+    },
+    {
+      "function": "symbol_select",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5symbolselect_py",
+      "id": "R10"
+    },
+    {
+      "function": "symbol_info_tick",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5symbolinfotick_py",
+      "id": "R11"
+    },
+    {
+      "function": "copy_rates_from",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesfrom_py",
+      "id": "R12"
+    },
+    {
+      "function": "copy_rates_from_pos",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesfrompos_py",
+      "id": "R13"
+    },
+    {
+      "function": "copy_rates_range",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5copyratesrange_py",
+      "id": "R14"
+    },
+    {
+      "function": "copy_ticks_from",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5copyticksfrom_py",
+      "id": "R15"
+    },
+    {
+      "function": "copy_ticks_range",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5copyticksrange_py",
+      "id": "R16"
+    },
+    {
+      "function": "order_check",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5ordercheck_py",
+      "id": "R17"
+    },
+    {
+      "function": "order_send",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5ordersend_py",
+      "id": "R18"
+    },
+    {
+      "function": "positions_get",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5positionsget_py",
+      "id": "R19"
+    },
+    {
+      "function": "orders_get",
+      "url": "https://www.mql5.com/en/docs/python_metatrader5/mt5ordersget_py",
+      "id": "R20"
+    },
+    {
+      "function": "Symbol properties",
+      "url": "https://www.mql5.com/en/docs/constants/environment_state/marketinfoconstants",
+      "id": "R21"
+    },
+    {
+      "function": "MqlTick fields",
+      "url": "https://www.mql5.com/en/docs/constants/structures/mqltick",
+      "id": "R22"
+    },
+    {
+      "function": "Timeframes",
+      "url": "https://www.mql5.com/en/docs/constants/chartconstants/enum_timeframes",
+      "id": "R23"
+    },
+    {
+      "function": "Investor.gov · stop order",
+      "url": "https://www.investor.gov/introduction-investing/investing-basics/glossary/stop-order",
+      "id": "R24"
+    },
+    {
+      "function": "Bailey et al. · Statistical Overfitting and Backtest Performance",
+      "url": "https://doi.org/10.1016/B978-1-78548-008-9.50020-4",
+      "id": "R25"
+    }
+  ]
+}

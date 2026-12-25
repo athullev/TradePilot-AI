@@ -1,0 +1,6 @@
+{
+  "name": "TradePilot AI",
+  "description": "Institutional-style order flow and trading intelligence frontend terminal for NASDAQ and US30.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

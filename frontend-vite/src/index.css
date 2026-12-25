@@ -1,0 +1,93 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Warm Obsidian Terminal Surfaces */
+  --color-obsidian-950: #0C0C0B;
+  --color-obsidian-900: #111110;
+  --color-obsidian-850: #151513;
+  --color-obsidian-800: #191916;
+  --color-obsidian-750: #1F1E1B;
+  --color-obsidian-700: #262522;
+  --color-obsidian-600: #33312C;
+
+  /* Typography Neutrals (Warm Stone / Parchment) */
+  --color-ink-primary: #F1EFEA;
+  --color-ink-secondary: #B5B0A6;
+  --color-ink-muted: #847F75;
+  --color-ink-subtle: #66625A;
+
+  /* Champagne Gold Brand Accent */
+  --color-champagne-300: #F0DA9F;
+  --color-champagne-400: #E2C27E;
+  --color-champagne-500: #C9A65C;
+  --color-champagne-600: #9C7E3D;
+
+  /* Semantic Market Colors */
+  --color-bull-400: #4ADEA8;
+  --color-bull-500: #2BB686;
+  --color-bear-400: #F27979;
+  --color-bear-500: #D95353;
+  --color-warn-400: #E8B45A;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-obsidian-950);
+    color: var(--color-ink-primary);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    letter-spacing: 0.005em;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    outline-color: var(--color-champagne-400);
+  }
+
+  /* Subtle dark scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #111110;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2C2A26;
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3E3B35;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.surface-panel {
+  background-color: #141412;
+  border: 1px solid #262522;
+}
+
+.surface-subtle {
+  background-color: #191916;
+  border: 1px solid #282723;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
