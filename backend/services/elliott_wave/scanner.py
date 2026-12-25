@@ -195,6 +195,23 @@ def stream_key(cfg: ScannerConfig, symbol: str, timeframe: str) -> str:
     return f"{cfg.broker}|{symbol}|{timeframe}|BID"
 
 
+def sync_crypto_registry(result: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Hand the SAME discovery result to the independent crypto instrument registry (no second symbol
+    enumeration, no MT5 call). Disabled with TRADEPILOT_CRYPTO_REGISTRY=0. A registry failure is
+    reported in the result and never interrupts the Elliott scan.
+    """
+    if os.environ.get("TRADEPILOT_CRYPTO_REGISTRY", "1").strip().lower() in ("0", "false", "no", "off"):
+        return {"ok": False, "reason": "disabled (TRADEPILOT_CRYPTO_REGISTRY=0)"}
+    try:
+        from services.crypto_registry.registry import sync_discovery
+
+        return sync_discovery(result)
+    except Exception as error:  # pragma: no cover - defensive
+        logger.warning("Crypto registry sync failed: %s", error)
+        return {"ok": False, "reason": f"{type(error).__name__}: {str(error)[:200]}"}
+
+
 class Scanner:
     def __init__(self, port: Optional[ReadOnlyMT5Port] = None, engine: Optional[AnalysisEngine] = None,
                  config: Optional[ScannerConfig] = None, clock=_time.time):
@@ -221,6 +238,7 @@ class Scanner:
         result = self.port.discover()
         if not result["ok"]:
             return {"ok": False, "error": result.get("error")}
+        crypto_registry = sync_crypto_registry(result)
         changes = store.upsert_instruments(result["symbols"], metadata_hash)
         # Eligibility for the whole universe: one read and one write transaction (Phase 4: previously
         # two store connections per symbol, i.e. ~26,000 commits for a 13,040-symbol universe).
@@ -242,7 +260,7 @@ class Scanner:
                                              "total_reported": result["total_reported"],
                                              "complete": result["complete"], "note": result.get("note")})
         return {"ok": True, "received": result["received"], "changes": changes, "alias_conflicts": len(conflicts),
-                "complete": result["complete"]}
+                "complete": result["complete"], "crypto_registry": crypto_registry}
 
     def _eligibility(self, meta: Dict[str, Any]) -> str:
         row = store.get_instrument(meta["name"])

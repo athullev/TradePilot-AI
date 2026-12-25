@@ -904,3 +904,12 @@ app.include_router(platform_router)
 from api_elliott_wave import router as elliott_wave_router  # noqa: E402
 
 app.include_router(elliott_wave_router)
+
+
+# --------------------------------------------------
+# CRYPTO INSTRUMENT REGISTRY (read-only data; analysis and paper flags only)
+# --------------------------------------------------
+
+from api_crypto_registry import router as crypto_registry_router  # noqa: E402
+
+app.include_router(crypto_registry_router)

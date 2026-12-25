@@ -71,3 +71,9 @@ Full guide: `docs/trading-platform.md`. Open items needing the owner:
 - Enable Algo Trading in MT5 and start with `TRADEPILOT_EXECUTION_MODE=DEMO_AUTO` to verify a live demo order.
 - Provide Fabio Valentini source material if the original rules should replace the TradePilot SL/TP template.
 - A paid futures order-flow feed (e.g. CME via Databento) would be required for CVD/footprint confirmations.
+
+## Crypto multi-instrument expansion
+- [x] Slice 1: crypto instrument discovery and registry (classification evidence, stable IDs, exact symbols, contract storage, hidden symbols as `DISCOVERED_NOT_SELECTED`, change history, analysis and paper flags, demo execution locked off, read API). Synthetic data only; see `docs/crypto/CRYPTO_INSTRUMENT_REGISTRY.md`.
+- [ ] Slice 2: multi-crypto data engine (awaiting approval)
+- [ ] Slice 3: per-instrument Elliott Wave and the registry dashboard views
+- [ ] Roadmap phases 10–16 with multi-crypto scope (execution default to become `DISABLED` in the execution-engine phase)
