@@ -57,7 +57,8 @@ def fake():
 def sc(fake):
     gw = MT5Gateway(client=fake, offset_provider=lambda: 2.0)
     port = ReadOnlyMT5Port(gw, allow_symbol_select=False)
-    cfg = ScannerConfig(timeframes=("H4", "H1"), history_bars=400, min_bars=100, batch_size=2)
+    cfg = ScannerConfig(timeframes=("H4", "H1"), history_bars=400, min_bars=100, batch_size=2,
+                        hidden_symbol_history=True)  # these fakes keep every symbol outside Market Watch
     s = Scanner(port=port, config=cfg)
     yield s
     s.stop()

@@ -57,6 +57,17 @@ TRANSITIONS = {
     "QUARANTINED": "Historical bars changed or conflicted; analysis held until an operator releases it (spec C5).",
 }
 QUARANTINE_RELEASE = "quarantine_release:"
+# Isolation failures (mt5_isolation) that mean "stop touching the terminal for now".
+TERMINAL_BACKOFF_CLASSES = frozenset({"CALL_TIMEOUT", "CIRCUIT_OPEN", "WORKER_CRASHED", "WORKER_START_TIMEOUT",
+                                      "WORKER_INIT_FAILED", "PROTOCOL_ERROR", "TEST_GUARD"})
+
+
+class TerminalBackoff(Exception):
+    """Raised inside a batch when the isolated MT5 worker timed out or its circuit is open."""
+
+    def __init__(self, error: Dict[str, Any]):
+        super().__init__(error.get("message"))
+        self.error = error
 
 
 def history_revisions(previous_bars: Sequence[Dict[str, Any]], bars: Sequence[Any]) -> List[int]:
@@ -118,6 +129,10 @@ class ScannerConfig:
     max_retries: int = 3
     quote_stale_bars: int = 3
     broker: str = "MT5"
+    # Phase 1: never request history for symbols outside Market Watch (it can force a server
+    # download that stalls a shared terminal). True restores the old behaviour.
+    hidden_symbol_history: bool = False
+    lease_ttl_seconds: float = 900.0
 
     def as_dict(self) -> Dict[str, Any]:
         return {k: (list(v) if isinstance(v, tuple) else v) for k, v in self.__dict__.items()}
@@ -188,6 +203,7 @@ class Scanner:
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._busy = threading.Lock()
+        self._owner = f"{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.progress: Dict[str, Any] = {"state": "IDLE"}
 
     # ---------------- discovery ----------------
@@ -261,6 +277,10 @@ class Scanner:
         store.set_instrument_state(symbol, "ANALYSING", TRANSITIONS["ANALYSING"])
         try:
             outcome = self._scan_symbol(symbol, meta)
+        except TerminalBackoff as backoff:
+            store.set_instrument_state(symbol, "WAITING_FOR_HISTORY",
+                                       f"Terminal access paused ({backoff.error.get('class')}); retried later.")
+            raise
         except ForbiddenCallError:
             raise
         except Exception as error:  # fault isolation: one symbol never stops the scan
@@ -272,6 +292,11 @@ class Scanner:
         store.set_instrument_state(symbol, outcome["state"], outcome.get("reason"))
         return outcome
 
+    def _visible(self, symbol: str, meta: Dict[str, Any]) -> bool:
+        probe = getattr(self.port, "symbol_visible", None)
+        live = probe(symbol) if callable(probe) else None
+        return bool(meta.get("visible")) if live is None else live
+
     def _scan_symbol(self, symbol: str, meta: Dict[str, Any]) -> Dict[str, Any]:
         cfg = self.config
         spec = self._spec(meta)
@@ -279,13 +304,29 @@ class Scanner:
         per_tf: Dict[str, str] = {}
         published: Dict[str, Dict[str, Any]] = {}
         selection_needed = False
+        if not self.port.allow_symbol_select and not cfg.hidden_symbol_history and not self._visible(symbol, meta):
+            # Market Watch restriction: no history request at all for a hidden symbol.
+            for tf in tfs:
+                store.upsert_stream(stream_key(cfg, symbol, tf), symbol, tf, state="SELECTION_REQUIRED",
+                                    reason=TRANSITIONS["SELECTION_REQUIRED"] + " No history was requested.",
+                                    next_due_at=self.clock() + 3600)
+            return {"symbol": symbol, "state": "SELECTION_REQUIRED",
+                    "reason": TRANSITIONS["SELECTION_REQUIRED"] + " No history was requested.",
+                    "timeframes": {tf: "SELECTION_REQUIRED" for tf in tfs}}
         for tf in tfs:
             key = stream_key(cfg, symbol, tf)
             prev_stream = store.get_stream(key) or {}
-            result = self.port.rates(symbol, tf, cfg.history_bars)
             if prev_stream.get("state") == "QUARANTINED":
-                per_tf[tf] = "QUARANTINED"   # held until an operator releases it
+                per_tf[tf] = "QUARANTINED"   # held until an operator releases it; no terminal call
                 continue
+            result = self.port.rates(symbol, tf, cfg.history_bars)
+            if result.error is not None and not result.bars and result.error.get("class") in TERMINAL_BACKOFF_CLASSES:
+                retries = (prev_stream.get("retry_count") or 0) + 1
+                store.upsert_stream(key, symbol, tf, state="WAITING_FOR_HISTORY",
+                                    reason=f"Terminal access paused ({result.error.get('class')}).",
+                                    retry_count=retries, last_error=json.dumps(result.error),
+                                    next_due_at=self.clock() + min(3600, 60 * 2 ** min(retries, 6)))
+                raise TerminalBackoff(result.error)
             if result.error is not None and not result.bars:
                 err = result.error
                 if err.get("class") == "CONTRADICTORY_DUPLICATE":
@@ -435,8 +476,27 @@ class Scanner:
         return [s for _, s in sorted(due)]
 
     def run_batch(self, run_id: Optional[str] = None) -> Dict[str, Any]:
-        """One bounded batch; resumes from the unfinished run's cursor."""
-        with self._busy:
+        """
+        One bounded batch; resumes from the unfinished run's cursor. Never waits for another job:
+        if a batch is already running in this process (lock) or in another process (store lease),
+        it returns ``busy`` immediately (Phase 1 job locking).
+        """
+        busy = {"run_id": None, "processed": 0, "cursor": None, "total": None, "finished": False,
+                "busy": True, "results": []}
+        if not self._busy.acquire(blocking=False):
+            return busy
+        try:
+            if not store.acquire_lease("scanner", self._owner, self.config.lease_ttl_seconds, _time.time()):
+                return busy
+            try:
+                return self._run_batch(run_id)
+            finally:
+                store.release_lease("scanner", self._owner)
+        finally:
+            self._busy.release()
+
+    def _run_batch(self, run_id: Optional[str]) -> Dict[str, Any]:
+        if True:
             unfinished = store.unfinished_scan_run()
             if run_id is None:
                 run_id = unfinished["run_id"] if unfinished else uuid.uuid4().hex[:12]
@@ -447,10 +507,20 @@ class Scanner:
             batch = queue[cursor: cursor + self.config.batch_size]
             results = []
             self.progress = {"state": "RUNNING", "run_id": run_id, "done": cursor, "total": len(queue)}
+            backoff = None
             for sym in batch:
                 if self._stop.is_set():
                     break
-                results.append(self.scan_symbol(sym))
+                store.acquire_lease("scanner", self._owner, self.config.lease_ttl_seconds, _time.time())
+                try:
+                    results.append(self.scan_symbol(sym))
+                except TerminalBackoff as stop:
+                    backoff = stop.error   # this symbol stays at the cursor and is retried next batch
+                    alerts.emit(alerts.data_event(
+                        "DATA_HEALTH", "warning",
+                        f"MT5 access paused after {stop.error.get('class')}: {stop.error.get('message')}",
+                        "Elliott scanner: MT5 access paused", key_parts=("BACKOFF", stop.error.get("class"))))
+                    break
                 cursor += 1
                 self.progress["done"] = cursor
                 if self.config.symbol_pause_seconds:
@@ -460,10 +530,10 @@ class Scanner:
                                   {"queue": None if finished else queue, "total": len(queue),
                                    "last_batch": [{"symbol": r["symbol"], "state": r["state"]} for r in results]},
                                   finished=finished)
-            self.progress = {"state": "IDLE" if finished else "PAUSED", "run_id": run_id, "done": cursor,
-                             "total": len(queue)}
+            self.progress = {"state": "IDLE" if finished else ("BACKOFF" if backoff else "PAUSED"),
+                             "run_id": run_id, "done": cursor, "total": len(queue), "backoff": backoff}
             return {"run_id": run_id, "processed": len(results), "cursor": cursor, "total": len(queue),
-                    "finished": finished, "results": results}
+                    "finished": finished, "results": results, "backoff": backoff, "busy": False}
 
     def run_full(self, discover: bool = True) -> Dict[str, Any]:
         disc = self.discover() if discover else {"ok": True}
@@ -474,7 +544,7 @@ class Scanner:
         while True:
             r = self.run_batch()
             batches += 1
-            if r["finished"] or self._stop.is_set():
+            if r["finished"] or self._stop.is_set() or r.get("busy") or r.get("backoff"):
                 break
         after = coverage()
         self._coverage_alert(before, after)
@@ -575,3 +645,6 @@ def reset_scanner() -> None:
         if _scanner is not None:
             _scanner.stop()
         _scanner = None
+    # Application shutdown: stop the isolated MT5 worker process (closes only its own connection).
+    from .mt5_isolation import close_shared_gateway
+    close_shared_gateway()

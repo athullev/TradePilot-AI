@@ -1,11 +1,13 @@
 """
 Read-only MT5 market-data port for the Elliott subsystem (spec E, H1, H2).
 
-Every call goes through the existing process-wide ``MT5Gateway`` (same
-lock, same terminal connection). This port is NOT a second terminal owner:
-it never calls initialize, login or shutdown, and it never reads account
-details. When the terminal is not connected it reports DISCONNECTED and
-waits for the application's existing MT5 poller.
+By default every call goes through ``mt5_isolation.IsolatedMT5Gateway``: a
+dedicated worker process with a hard per-call timeout, serialization,
+throttling and a circuit breaker (Phase 1). The worker attaches to the
+already-running terminal without credentials. This port itself never calls
+initialize, login or shutdown, and never reads account details. Setting
+TRADEPILOT_ELLIOTT_MT5_ISOLATION=shared restores the legacy behaviour (the
+host's in-process ``MT5Gateway``, with no timeout); this is not recommended.
 
 Allowlisted functions only. Any other name - including order_send,
 order_check, positions_get and orders_get - raises ``ForbiddenCallError``
@@ -22,6 +24,7 @@ import time as _time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .mt5_isolation import IsolationError
 from .records import Bar
 
 logger = logging.getLogger(__name__)
@@ -168,18 +171,29 @@ class ReadOnlyMT5Port:
     @property
     def gateway(self):
         if self._gateway is None:
-            from services.mt5_gateway import gateway as shared
+            if os.environ.get("TRADEPILOT_ELLIOTT_MT5_ISOLATION", "process").strip().lower() == "shared":
+                from services.mt5_gateway import gateway as shared
+            else:
+                from .mt5_isolation import shared_gateway
+                shared = shared_gateway()
             self._gateway = shared
         return self._gateway
 
+    def isolation_health(self) -> Optional[Dict[str, Any]]:
+        health = getattr(self._gateway, "health", None)
+        return health() if callable(health) else None
+
     # ---------------- guarded call ----------------
 
-    def _call(self, name: str, *args, **kwargs):
+    def _check(self, name: str) -> None:
         if name in FORBIDDEN_CALLS or (name not in READ_ONLY_CALLS and name not in GATED_CALLS):
             raise ForbiddenCallError(f"{name} is not permitted on the Elliott read-only port.")
         if name in GATED_CALLS and not self.allow_symbol_select:
             raise ForbiddenCallError("symbol_select is disabled (TRADEPILOT_ELLIOTT_ALLOW_SYMBOL_SELECT).")
         self.calls.append(name)
+
+    def _call(self, name: str, *args, **kwargs):
+        self._check(name)
         return self.gateway.call(name, *args, **kwargs)
 
     def last_error(self) -> Dict[str, Any]:
@@ -192,7 +206,18 @@ class ReadOnlyMT5Port:
 
     def status(self) -> Dict[str, Any]:
         try:
-            info = self._call("terminal_info")
+            nowait = getattr(self.gateway, "call_nowait", None)
+            if callable(nowait):
+                self._check("terminal_info")
+                info = nowait("terminal_info")
+            else:
+                info = self._call("terminal_info")
+        except IsolationError as error:
+            if error.error["class"] == "BUSY":
+                return {"state": "BUSY", "reason": "MT5 worker busy with a scan request; not re-probed.",
+                        "last_known": error.error.get("last_known"), "isolation": self.isolation_health()}
+            return {"state": "UNAVAILABLE", "reason": error.error["class"], "error": error.error,
+                    "isolation": self.isolation_health()}
         except Exception as error:
             return {"state": "UNAVAILABLE", "reason": type(error).__name__}
         if info is None:
@@ -200,7 +225,7 @@ class ReadOnlyMT5Port:
                     "note": "Waiting for the application's MT5 connection; this port never initializes a terminal."}
         d = _as_dict(info)
         return {"state": "CONNECTED", "build": d.get("build"), "connected": d.get("connected"),
-                "package": package_version()}
+                "package": package_version(), "isolation": self.isolation_health()}
 
     def resolve_timeframe(self, name: str) -> Dict[str, Any]:
         if name not in DOCUMENTED_TIMEFRAMES:
@@ -225,7 +250,10 @@ class ReadOnlyMT5Port:
             raise
         except Exception:
             total = None
-        records = self._call("symbols_get")
+        try:
+            records = self._call("symbols_get")
+        except IsolationError as error:
+            return {"ok": False, "error": error.error, "symbols": [], "total_reported": total}
         if records is None:
             return {"ok": False, "error": self.last_error(), "symbols": [], "total_reported": total}
         symbols = [symbol_metadata(r) for r in records]
@@ -234,8 +262,21 @@ class ReadOnlyMT5Port:
                 "complete": complete, "filter": None,
                 "note": None if complete else "symbols_total differs from symbols_get length; scope reported."}
 
+    def symbol_visible(self, symbol: str) -> Optional[bool]:
+        """Current Market Watch visibility (cheap; never triggers a history download). None if unknown."""
+        try:
+            info = self._call("symbol_info", symbol)
+        except IsolationError:
+            return None
+        if info is None:
+            return None
+        return bool(_as_dict(info).get("visible"))
+
     def quote(self, symbol: str) -> Dict[str, Any]:
-        tick = self._call("symbol_info_tick", symbol)
+        try:
+            tick = self._call("symbol_info_tick", symbol)
+        except IsolationError as error:
+            return {"symbol": symbol, "available": False, "error": error.error}
         if tick is None:
             return {"symbol": symbol, "available": False, "error": self.last_error()}
         d = _as_dict(tick)
@@ -262,7 +303,10 @@ class ReadOnlyMT5Port:
         if not tf["supported"]:
             return RatesResult(symbol, timeframe, [], None, count, 0, "NONE",
                                {"class": "UNSUPPORTED_TIMEFRAME", "transient": False, "message": tf["reason"]})
-        raw = self._call("copy_rates_from_pos", symbol, tf["value"], 0, int(count))
+        try:
+            raw = self._call("copy_rates_from_pos", symbol, tf["value"], 0, int(count))
+        except IsolationError as error:
+            return RatesResult(symbol, timeframe, [], None, count, 0, "NONE", error.error)
         if raw is None or len(raw) == 0:
             return RatesResult(symbol, timeframe, [], None, count, 0, "NONE", self.last_error())
         names = raw.dtype.names if hasattr(raw, "dtype") else tuple(raw[0].keys())

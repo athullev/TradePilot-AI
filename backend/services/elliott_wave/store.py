@@ -240,6 +240,48 @@ def set_setting(key: str, value: Any) -> None:
                   "updated_at=excluded.updated_at", (key, _j(value), utc_now()))
 
 
+def acquire_lease(name: str, owner: str, ttl_seconds: float, now: float) -> bool:
+    """
+    Atomic cross-process lease (one scanner job at a time, Phase 1). A lease held by another owner
+    is honoured until it expires, so a crashed holder blocks for at most ``ttl_seconds``.
+    """
+    key = "lease:" + name
+    path = db_path()
+    _assert_isolated(path)
+    with connect():          # ensures the schema exists
+        pass
+    with _lock:
+        conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT value FROM ew_settings WHERE key=?", (key,)).fetchone()
+            held = json.loads(row[0]) if row else None
+            if held and held.get("owner") != owner and float(held.get("until", 0)) > now:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute("INSERT INTO ew_settings VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+                         "updated_at=excluded.updated_at",
+                         (key, _j({"owner": owner, "until": now + ttl_seconds}), utc_now()))
+            conn.execute("COMMIT")
+            return True
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def release_lease(name: str, owner: str) -> None:
+    key = "lease:" + name
+    with connect() as c:
+        row = c.execute("SELECT value FROM ew_settings WHERE key=?", (key,)).fetchone()
+        if row and json.loads(row["value"]).get("owner") == owner:
+            c.execute("DELETE FROM ew_settings WHERE key=?", (key,))
+
+
 # ---------------------------------------------------------------- instruments
 
 def upsert_instruments(symbols: Sequence[Dict[str, Any]], metadata_hash) -> Dict[str, List[str]]:

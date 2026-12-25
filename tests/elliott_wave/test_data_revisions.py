@@ -33,7 +33,8 @@ def env():
     fake = FakeMT5()
     rows = _load(fake, n_drop=1)          # the newest bar arrives later
     port = ReadOnlyMT5Port(MT5Gateway(client=fake, offset_provider=lambda: 2.0), allow_symbol_select=False)
-    sc = Scanner(port=port, config=ScannerConfig(timeframes=("H1",), history_bars=400, min_bars=100, batch_size=5))
+    sc = Scanner(port=port, config=ScannerConfig(timeframes=("H1",), history_bars=400, min_bars=100, batch_size=5,
+                                                     hidden_symbol_history=True))
     sc.discover()
     yield fake, sc, rows
     sc.stop()
