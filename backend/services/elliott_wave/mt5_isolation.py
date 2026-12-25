@@ -35,6 +35,11 @@ calling ``MetaTrader5.initialize()`` **without any login, password or server arg
 never logs in, never changes account or terminal settings, and calls ``shutdown()`` only for
 its own connection. It never starts in a pytest process unless a test injects a backend
 explicitly.
+
+With ``TRADEPILOT_ELLIOTT_MT5_PATH`` set (Elliott worker only), the worker targets EXACTLY that
+terminal: it connects only if one process runs from that executable path, verifies the connection
+afterwards, never starts a terminal and never falls back to a path-less connection
+(``terminal_locator``).
 """
 
 from __future__ import annotations
@@ -86,8 +91,20 @@ def _plain(value: Any) -> Any:
 
 
 class _MetaTrader5Backend:
-    def __init__(self) -> None:
-        import MetaTrader5 as mt5  # noqa: WPS433 - only inside the worker process
+    """
+    ``path`` (from TRADEPILOT_ELLIOTT_MT5_PATH) selects EXACT-PATH mode: connect only to the one
+    running terminal at that executable path, never start one, never fall back to a path-less
+    connection (see ``terminal_locator``). Without it the legacy path-less attachment is used.
+    ``mt5_module`` and ``lister`` are injection points for tests only.
+    """
+
+    REATTACH_INTERVAL = 5.0
+
+    def __init__(self, path: Optional[str] = None, mt5_module: Any = None,
+                 lister: Optional[Callable[[], Any]] = None) -> None:
+        if mt5_module is None:
+            import MetaTrader5 as mt5_module  # noqa: WPS433 - only inside the worker process
+        mt5 = mt5_module
 
         def trip(name: str) -> Callable[..., Any]:
             def refuse(*_a: Any, **_k: Any) -> Any:
@@ -98,16 +115,60 @@ class _MetaTrader5Backend:
             if hasattr(mt5, name):
                 setattr(mt5, name, trip(name))
         self.mt5 = mt5
-        # Attach to the already-running, already-logged-in terminal. No credentials are passed.
-        self.attached = bool(mt5.initialize())
+        self.path = path
+        self.lister = lister
+        self.attach_error: Optional[Dict[str, Any]] = None
+        self._last_attempt = 0.0
+        self.attached = False
+        self._attach()
+
+    def _attach(self) -> None:
+        """Attach to the already-running, already-logged-in terminal. No credentials are ever passed."""
+        self._last_attempt = _time.monotonic()
+        if self.path is None:
+            self.attached = bool(self.mt5.initialize())
+            return
+        from .terminal_locator import check_terminal, same_folder
+        pre = check_terminal(self.path, self.lister)
+        if not pre["ok"]:
+            self.attached, self.attach_error = False, pre
+            return
+        # Safe only because the exact process is running: initialize(path) would otherwise START it.
+        if not self.mt5.initialize(path=self.path):
+            self.attached = False
+            self.attach_error = {"class": "INITIALIZE_FAILED", "reason": str(self.mt5.last_error())[:200]}
+            return
+        post = check_terminal(self.path, self.lister)
+        info = self.mt5.terminal_info()
+        if not post["ok"] or post["pid"] != pre["pid"]:
+            self._disconnect({"class": "LAUNCH_DETECTED", "reason": "The terminal process changed during "
+                              "connection (it may have been started); disconnected and not used."})
+            return
+        if not same_folder(getattr(info, "path", None) if info is not None else None, self.path):
+            self._disconnect({"class": "WRONG_TERMINAL",
+                              "reason": "terminal_info().path is not the configured terminal's folder; disconnected."})
+            return
+        self.attached, self.attach_error = True, None
+
+    def _disconnect(self, error: Dict[str, Any]) -> None:
+        try:
+            self.mt5.shutdown()      # closes this worker's own IPC connection only; never kills a terminal
+        except Exception:  # pragma: no cover - best effort
+            pass
+        self.attached, self.attach_error = False, error
 
     def constants(self) -> Dict[str, int]:
         return {n: int(getattr(self.mt5, f"TIMEFRAME_{n}")) for n in TIMEFRAME_NAMES
                 if hasattr(self.mt5, f"TIMEFRAME_{n}")}
 
     def call(self, name: str, *args: Any) -> Any:
+        if not self.attached and self.path is not None \
+                and _time.monotonic() - self._last_attempt >= self.REATTACH_INTERVAL:
+            self._attach()           # exact-path mode: re-checked every time, so still never launches
         if not self.attached:
             if name == "last_error":
+                if self.attach_error is not None:
+                    return (-10004, f"{self.attach_error['class']}: {self.attach_error['reason']}")
                 return self.mt5.last_error()
             return None
         return getattr(self.mt5, name)(*args)
@@ -119,8 +180,15 @@ class _MetaTrader5Backend:
             pass
 
 
-def metatrader5_backend() -> _MetaTrader5Backend:
-    return _MetaTrader5Backend()
+def metatrader5_backend(path: Optional[str] = None) -> _MetaTrader5Backend:
+    return _MetaTrader5Backend(path=path)
+
+
+def real_backend_spec() -> Tuple[str, str, Dict[str, Any]]:
+    """The real worker backend; EXACT-PATH mode whenever TRADEPILOT_ELLIOTT_MT5_PATH is set (even if invalid)."""
+    from .terminal_locator import configured_path
+    path = configured_path()
+    return REAL_BACKEND if path is None else (REAL_BACKEND[0], REAL_BACKEND[1], {"path": path})
 
 
 def _worker_main(conn: Any, backend_spec: Tuple[str, str, Dict[str, Any]]) -> None:
@@ -196,7 +264,8 @@ class IsolatedMT5Gateway:
     # -------- lifecycle --------
 
     def _guard_tests(self) -> None:
-        if self.backend_spec == REAL_BACKEND and "pytest" in sys.modules and not self.allow_in_tests:
+        # Compared by module and factory, so an exact-path spec is guarded too.
+        if tuple(self.backend_spec[:2]) == REAL_BACKEND[:2] and "pytest" in sys.modules and not self.allow_in_tests:
             raise IsolationError("TEST_GUARD", "The real MT5 worker never starts inside a test process.", False)
 
     def _start(self) -> None:
@@ -264,7 +333,8 @@ class IsolatedMT5Gateway:
         return {"state": state, "circuit_open_seconds": max(0.0, round(self._open_until - now, 1)),
                 "call_timeout": self.call_timeout, "min_interval": self.min_interval,
                 "stats": dict(self.stats), "last_failure": self.last_failure,
-                "worker_pid_running": bool(self._proc is not None and self._proc.is_alive())}
+                "worker_pid_running": bool(self._proc is not None and self._proc.is_alive()),
+                "terminal_target": "EXACT_PATH" if (self.backend_spec[2] or {}).get("path") else "AUTO"}
 
     def call_nowait(self, name: str, *args: Any) -> Any:
         """
@@ -356,6 +426,7 @@ def shared_gateway() -> IsolatedMT5Gateway:
     with _shared_lock:
         if _shared is None:
             _shared = IsolatedMT5Gateway(
+                real_backend_spec(),
                 call_timeout=float(os.environ.get("TRADEPILOT_ELLIOTT_MT5_CALL_TIMEOUT", "10")),
                 min_interval=float(os.environ.get("TRADEPILOT_ELLIOTT_MT5_MIN_INTERVAL", "0.05")),
                 offset_hours=offset_from_env())

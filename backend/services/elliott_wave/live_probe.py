@@ -5,10 +5,15 @@ What it does, in order, and only after every gate holds:
 
   1. Refuses unless ``--i-confirm-read-only-probe`` is given (the operator approves contacting the
      terminal).
-  2. Refuses unless EXACTLY ONE ``terminal64.exe`` is already running. It never starts a terminal
-     (``MetaTrader5.initialize()`` with no path could launch one) and never picks between several.
+  2. Terminal gate, checked from the process list before any worker exists:
+     * with ``TRADEPILOT_ELLIOTT_MT5_PATH`` set (EXACT_PATH mode): exactly one process must run
+       from that exact ``terminal64.exe``; terminals at other paths (the shared :8000 terminal)
+       are ignored, never contacted;
+     * otherwise (SINGLE_TERMINAL mode): exactly one ``terminal64.exe`` may be running.
+     It never starts a terminal and never picks between several.
   3. Attaches through the isolated read-only worker (``IsolatedMT5Gateway``), which passes no login,
-     password or server, so it cannot switch accounts. Refuses unless the terminal is CONNECTED to
+     password or server, so it cannot switch accounts. In EXACT_PATH mode the worker re-checks the
+     path and verifies ``terminal_info().path`` after connecting. Refuses unless the terminal is CONNECTED to
      its broker and ``trade_allowed`` is False (Algo Trading off; this tool never changes it).
   4. Refuses unless the symbol is already visible in Market Watch (nothing is selected).
   5. Samples ticks; ticks are LIVE only if ``time_msc`` actually advances between reads.
@@ -32,7 +37,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -43,6 +47,7 @@ from .broker_time import BrokerClock
 from .engine import AnalysisEngine, InstrumentSpec
 from .mt5_port import TIMEFRAME_SECONDS, ReadOnlyMT5Port, quality_report
 from .records import StreamKey
+from .terminal_locator import PATH_ENV, check_terminal, configured_path, terminal_processes
 
 ALLOWED_TIMEFRAMES = ("M15", "H1", "H4", "D1")
 MAX_BARS, MIN_BARS_REQUEST = 1000, 50
@@ -60,16 +65,18 @@ class Refused(Exception):
 
 # ---------------------------------------------------------------- helpers
 
-def terminal_process_count(runner: Callable[..., Any] = subprocess.run) -> int:
-    """Number of running MT5 terminals (Windows ``tasklist``; read-only). 0 if it cannot be determined."""
-    if not sys.platform.startswith("win"):
-        return 0
-    try:
-        out = runner(["tasklist", "/FI", f"IMAGENAME eq {TERMINAL_IMAGE}", "/FO", "CSV", "/NH"],
-                     capture_output=True, text=True, timeout=15)
-    except Exception:
-        return 0
-    return sum(1 for line in (out.stdout or "").splitlines() if line.lower().startswith(f'"{TERMINAL_IMAGE}"'))
+def terminal_gate(path: Optional[str], lister: Optional[Callable[[], List[Any]]] = None) -> Dict[str, Any]:
+    """Process-list gate (never contacts a terminal). EXACT_PATH when a path is configured."""
+    if path is not None:
+        return dict(check_terminal(path, lister), mode="EXACT_PATH")
+    procs = (lister or terminal_processes)()
+    if len(procs) != 1:
+        return {"ok": False, "mode": "SINGLE_TERMINAL", "class": "NOT_EXACTLY_ONE", "pid": None,
+                "other_terminals": None,
+                "reason": f"Exactly one running {TERMINAL_IMAGE} is required (found {len(procs)}). This tool never "
+                          f"starts a terminal; set {PATH_ENV} to target one terminal when several run."}
+    return {"ok": True, "mode": "SINGLE_TERMINAL", "class": "OK", "pid": procs[0][0], "other_terminals": 0,
+            "reason": None}
 
 
 def _iso(seconds: Optional[float], suffix: str = "") -> Optional[str]:
@@ -91,11 +98,10 @@ def check_bounds(symbol: str, timeframes: List[str], bars: int, samples: int, in
         raise Refused(f"Tick interval must be {MIN_TICK_INTERVAL:g}-{MAX_TICK_INTERVAL:g} s.")
 
 
-def check_terminal(port: ReadOnlyMT5Port, process_count: int, symbol: str) -> Dict[str, Any]:
+def check_attached_terminal(port: ReadOnlyMT5Port, gate: Dict[str, Any], symbol: str) -> Dict[str, Any]:
     """Gates that need the terminal. The process gate runs before any terminal contact."""
-    if process_count != 1:
-        raise Refused(f"Exactly one running {TERMINAL_IMAGE} is required (found {process_count}). "
-                      "This tool never starts a terminal and never chooses between several.")
+    if not gate.get("ok"):
+        raise Refused(f"[{gate.get('mode')}/{gate.get('class')}] {gate.get('reason')}")
     status = port.status()
     if status.get("state") != "CONNECTED":
         raise Refused(f"Terminal not attached ({status.get('state')}: {status.get('reason') or status.get('error')}).")
@@ -198,10 +204,10 @@ def summarise_snapshot(snap: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------- probe
 
 def run_probe(port: ReadOnlyMT5Port, symbol: str, timeframes: List[str], bars: int = 600, samples: int = 6,
-              interval: float = 2.0, process_count: Optional[int] = None,
+              interval: float = 2.0, gate: Optional[Dict[str, Any]] = None,
               sleep: Callable[[float], None] = time.sleep, now: Callable[[], float] = time.time) -> Dict[str, Any]:
-    count = terminal_process_count() if process_count is None else process_count
-    terminal = check_terminal(port, count, symbol)
+    gate = terminal_gate(configured_path()) if gate is None else gate
+    terminal = check_attached_terminal(port, gate, symbol)
     meta = port.symbol_details(symbol) or {}
     if meta.get("name") not in (None, symbol):
         raise Refused(f"Terminal returned metadata for {meta.get('name')!r}, not {symbol!r}.")
@@ -269,7 +275,8 @@ def run_probe(port: ReadOnlyMT5Port, symbol: str, timeframes: List[str], bars: i
                    "category_basis": meta.get("category_basis"), "path": meta.get("path"),
                    "description": meta.get("description"), "digits": meta.get("digits"), "point": meta.get("point"),
                    "trade_tick_size": meta.get("trade_tick_size")},
-        "terminal": terminal, "terminal_processes": count, "ticks": ticks, "broker_clock": dict(offset, clock=clock.describe()),
+        "terminal": terminal,
+        "terminal_gate": {k: gate.get(k) for k in ("mode", "class", "pid", "other_terminals")}, "ticks": ticks, "broker_clock": dict(offset, clock=clock.describe()),
         "timeframes": frames, "analysis": analysis,
         "alerts": {"delivery": "NONE: derived in memory as a first-pass baseline; not emitted, stored or delivered.",
                    "count": len(derived),
@@ -282,7 +289,7 @@ def run_probe(port: ReadOnlyMT5Port, symbol: str, timeframes: List[str], bars: i
 
 
 def main(argv: Optional[List[str]] = None, port: Optional[ReadOnlyMT5Port] = None,
-         process_count: Optional[int] = None) -> int:
+         gate: Optional[Dict[str, Any]] = None) -> int:
     p = argparse.ArgumentParser(description="Bounded read-only live-data probe for one symbol (analysis only).")
     p.add_argument("--symbol", required=True, help="Exact broker symbol, e.g. BITCOIN (never renamed).")
     p.add_argument("--timeframes", default="H1,H4,D1")
@@ -299,14 +306,15 @@ def main(argv: Optional[List[str]] = None, port: Optional[ReadOnlyMT5Port] = Non
         if not a.confirmed:
             raise Refused("Operator confirmation --i-confirm-read-only-probe is required.")
         check_bounds(symbol, tfs, a.bars, a.tick_samples, a.tick_interval)
-        count = terminal_process_count() if process_count is None else process_count
-        if count != 1:   # checked again before the worker exists, so nothing can launch a terminal
-            raise Refused(f"Exactly one running {TERMINAL_IMAGE} is required (found {count}).")
+        gate = terminal_gate(configured_path()) if gate is None else gate
+        if not gate.get("ok"):   # checked before the worker exists, so nothing can launch a terminal
+            raise Refused(f"[{gate.get('mode')}/{gate.get('class')}] {gate.get('reason')}")
         if port is None:
-            from .mt5_isolation import IsolatedMT5Gateway
-            gateway = IsolatedMT5Gateway(call_timeout=10.0, min_interval=0.25)
+            from .mt5_isolation import IsolatedMT5Gateway, real_backend_spec
+            # real_backend_spec() carries TRADEPILOT_ELLIOTT_MT5_PATH into the worker (EXACT_PATH mode).
+            gateway = IsolatedMT5Gateway(real_backend_spec(), call_timeout=10.0, min_interval=0.25)
             port = ReadOnlyMT5Port(gateway, allow_symbol_select=False)
-        report = run_probe(port, symbol, tfs, a.bars, a.tick_samples, a.tick_interval, process_count=count)
+        report = run_probe(port, symbol, tfs, a.bars, a.tick_samples, a.tick_interval, gate=gate)
     except Refused as why:
         print(f"REFUSED: {why}", file=sys.stderr)
         return 2

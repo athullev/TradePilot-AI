@@ -181,7 +181,13 @@ class ReadOnlyMT5Port:
     @property
     def gateway(self):
         if self._gateway is None:
-            if os.environ.get("TRADEPILOT_ELLIOTT_MT5_ISOLATION", "process").strip().lower() == "shared":
+            from .terminal_locator import configured_path
+            shared_mode = os.environ.get("TRADEPILOT_ELLIOTT_MT5_ISOLATION", "process").strip().lower() == "shared"
+            if shared_mode and configured_path():
+                # The host gateway has no exact-path targeting; the configured path wins (fail safe).
+                logger.warning("TRADEPILOT_ELLIOTT_MT5_PATH is set: ignoring ISOLATION=shared.")
+                shared_mode = False
+            if shared_mode:
                 from services.mt5_gateway import gateway as shared
             else:
                 from .mt5_isolation import shared_gateway

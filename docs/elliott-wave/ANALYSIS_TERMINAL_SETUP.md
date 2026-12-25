@@ -1,0 +1,59 @@
+# Dedicated Alpari Analysis Terminal: Path Isolation and Manual Setup
+
+**Status:** code implemented and tested. The terminal has **not** been installed, started or contacted by Claude. The live probe has **not** been run.
+
+## 1. What the code does (`TRADEPILOT_ELLIOTT_MT5_PATH`)
+
+- Read **only** by the Elliott isolated worker and the live probe (`terminal_locator.py`). The :8000 backend, master code, the platform poller and the execution service do not read it and were not changed.
+- Before connecting, the Windows process list (read-only) must show **exactly one** process whose executable is that exact `terminal64.exe`. Otherwise the result is one of:
+  - `PATH_INVALID`: not absolute, not `terminal64.exe`, or missing;
+  - `TERMINAL_NOT_RUNNING`: no process at that path;
+  - `MULTIPLE_INSTANCES`: several processes at that path.
+- `initialize(path=…)` is called only after that check, because it would otherwise start the terminal. After connecting, the worker re-checks:
+  - that the same process is still the only match; otherwise `LAUNCH_DETECTED`, and it disconnects;
+  - that `terminal_info().path` is the configured folder; otherwise `WRONG_TERMINAL`, and it disconnects.
+- It never kills a terminal process.
+- Fail closed: an invalid value never falls back to a path-less connection, and the value overrides `TRADEPILOT_ELLIOTT_MT5_ISOLATION=shared`.
+- **Residual race:** if the terminal exits in the milliseconds between the check and `initialize`, MetaTrader5 may start it. The post-connect check detects this and disconnects.
+- Without the variable, the previous behaviour is unchanged.
+
+## 2. Manual installation (operator only)
+
+Do not type any password into chat, files or scripts. Claude never reads, prints or stores credentials.
+
+1. **Download** the MetaTrader 5 installer for Windows from Alpari's official website only. Before running it, right-click the file, open Properties > Digital Signatures, and confirm the publisher is a valid MetaQuotes or Alpari signature.
+2. **Install into a new folder:** in the installer, click **Settings** and set the folder to `C:\MT5\Alpari-Analysis`.
+   - Never choose `C:\Program Files\MetaTrader 5`. If the installer offers to update an existing installation, cancel.
+   - A folder outside Program Files lets portable mode write its data next to the program.
+3. **If the installer starts the terminal automatically at the end, close it** without logging in. That first start creates a separate data folder for the new path under `%APPDATA%\MetaQuotes\Terminal`. It does not affect the existing folder `D0E8209F…`.
+4. **Create a shortcut** with target `"C:\MT5\Alpari-Analysis\terminal64.exe" /portable` and start the terminal only through it.
+   - Check: File > Open Data Folder must open `C:\MT5\Alpari-Analysis`.
+5. **Log in read-only:** File > Login to Trade Account. Enter the demo account number, the **investor (read-only) password**, and server `Alpari-MT5-Demo`.
+   - The investor password comes from Alpari's demo account confirmation or your Alpari personal area.
+   - Do not use the master (trading) password in this terminal.
+   - Changing the investor password (Tools > Options > Server) is an account change that only you should decide on.
+6. **Confirm read-only mode:** the Toolbox > Journal should show the authorisation on `Alpari-MT5-Demo`, and trading controls should be unavailable (exact wording varies by build). Do not place, test or "try" any order.
+7. **Keep Algo Trading off:** the toolbar's Algo Trading button must be disabled. Under Tools > Options > Expert Advisors, leave "Allow algorithmic trading" unchecked. Market data reads do not need it.
+8. **Market Watch:** close extra charts, right-click Market Watch > Hide All, then use Symbols to show only `BITCOIN`.
+9. **Leave the existing terminal (PID 17992) and the :8000 backend running.** Do not change or restart either.
+
+## 3. Before any connection (requires approval)
+
+1. With approval, Claude checks the process list only (no terminal contact): one process from `C:\MT5\Alpari-Analysis\terminal64.exe`, and PID 17992 unchanged.
+2. Record the :8000 backend's `/health` MT5 status before and after any probe. While two terminals run, that backend's own path-less reconnects could bind to the analysis terminal. It cannot trade there (investor login), but restarting it is your decision.
+3. Only with separate approval, set the variable **in the probe shell only**, never system-wide and never in the :8000 shell:
+
+```powershell
+$env:TRADEPILOT_ELLIOTT_MT5_PATH = "C:\MT5\Alpari-Analysis\terminal64.exe"
+Set-Location "C:\Users\Athul T V\TradePilot-AI-worktrees\elliott-wave-intelligence\backend"
+& "C:\Users\Athul T V\TradePilot-AI\backend\.venv\Scripts\python.exe" -m services.elliott_wave.live_probe `
+    --symbol BITCOIN --timeframes H1,H4,D1 --i-confirm-read-only-probe --out live_probe_report.json
+```
+
+## 4. Tests
+
+| Suite | Result |
+|---|---|
+| `test_terminal_path_isolation.py` (new: wrong path, missing, multiple, disconnected, launch race, wrong folder, re-attach, legacy, guard, shared override, probe gate) | 26 passed |
+| Targeted (path, probe, isolation, read-only boundary) | 124 passed |
+| Full repository | **1668 passed**, 0 failed |

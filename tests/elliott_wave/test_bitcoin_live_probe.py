@@ -206,12 +206,16 @@ class Clock:
         self.t += s
 
 
-def probe(term_kwargs=None, process_count=1, timeframes=("H1", "H4", "D1"), **kw):
+def gate_for(n):
+    return live_probe.terminal_gate(None, lister=lambda: [(100 + i, "C:\\MT5\\terminal64.exe") for i in range(n)])
+
+
+def probe(term_kwargs=None, gate=None, timeframes=("H1", "H4", "D1"), **kw):
     clock = Clock()
     term = FakeTerminal(clock, **(term_kwargs or {}))
     port = ReadOnlyMT5Port(term, allow_symbol_select=False, clock=clock)
     report = run_probe(port, "BITCOIN", list(timeframes), bars=200, samples=4, interval=2.0,
-                       process_count=process_count, sleep=clock.sleep, now=clock, **kw)
+                       gate=gate or gate_for(1), sleep=clock.sleep, now=clock, **kw)
     return report, term, clock
 
 
@@ -223,7 +227,7 @@ def test_no_running_terminal_is_refused_before_any_terminal_call():
     port = ReadOnlyMT5Port(term, allow_symbol_select=False)
     for count in (0, 2):
         with pytest.raises(Refused, match="Exactly one running terminal64.exe"):
-            run_probe(port, "BITCOIN", ["H1"], process_count=count, sleep=clock.sleep, now=clock)
+            run_probe(port, "BITCOIN", ["H1"], gate=gate_for(count), sleep=clock.sleep, now=clock)
     assert term.names == [] and port.calls == []
 
 
@@ -239,7 +243,7 @@ def test_disconnected_or_unsafe_terminal_is_refused_without_market_data_requests
 
 
 def test_main_refuses_without_operator_confirmation_and_never_builds_a_gateway(capsys):
-    assert live_probe.main(["--symbol", "BITCOIN"], process_count=1) == 2
+    assert live_probe.main(["--symbol", "BITCOIN"], gate=gate_for(1)) == 2
     assert "--i-confirm-read-only-probe" in capsys.readouterr().err
 
 
@@ -247,22 +251,13 @@ def test_main_refuses_without_operator_confirmation_and_never_builds_a_gateway(c
                                   ["--symbol", "BITCOIN", "--bars", "5000"],
                                   ["--symbol", "BITCOIN", "--tick-samples", "100"]])
 def test_main_enforces_bounds(argv):
-    assert live_probe.main(argv + ["--i-confirm-read-only-probe"], process_count=1) == 2
+    assert live_probe.main(argv + ["--i-confirm-read-only-probe"], gate=gate_for(1)) == 2
 
 
 def test_main_never_creates_a_real_worker_when_no_terminal_is_running(monkeypatch):
     import services.elliott_wave.mt5_isolation as iso
     monkeypatch.setattr(iso, "IsolatedMT5Gateway", lambda *a, **k: pytest.fail("worker must not be created"))
-    assert live_probe.main(["--symbol", "BITCOIN", "--i-confirm-read-only-probe"], process_count=0) == 2
-
-
-def test_terminal_process_count_parses_tasklist(monkeypatch):
-    monkeypatch.setattr(live_probe.sys, "platform", "win32")
-    out = type("R", (), {"stdout": '"terminal64.exe","17992","Console","1","500,000 K"\n'})()
-    assert live_probe.terminal_process_count(lambda *a, **k: out) == 1
-    none = type("R", (), {"stdout": "INFO: No tasks are running which match the specified criteria.\n"})()
-    assert live_probe.terminal_process_count(lambda *a, **k: none) == 0
-    assert live_probe.terminal_process_count(lambda *a, **k: (_ for _ in ()).throw(OSError())) == 0
+    assert live_probe.main(["--symbol", "BITCOIN", "--i-confirm-read-only-probe"], gate=gate_for(0)) == 2
 
 
 # ================================================================ probe: ticks, offset, conversion
@@ -362,7 +357,7 @@ def test_probe_never_writes_the_elliott_store_or_any_database(tmp_path, monkeypa
     monkeypatch.setattr(live_probe.time, "time", clock)
     out = tmp_path / "report.json"
     assert live_probe.main(["--symbol", "BITCOIN", "--tick-samples", "3", "--tick-interval", "1", "--bars", "200",
-                            "--out", str(out), "--i-confirm-read-only-probe"], port=port, process_count=1) == 0
+                            "--out", str(out), "--i-confirm-read-only-probe"], port=port, gate=gate_for(1)) == 0
     assert not db.exists()
     report = json.loads(out.read_text(encoding="utf-8"))
     text = out.read_text(encoding="utf-8").lower()
